@@ -7,12 +7,16 @@ struct GuardEvent: Codable {
 }
 
 /// Appends detection events as JSON Lines to local Application Support
-/// storage. Nothing ever leaves the machine.
-final class EventLogger {
+/// storage, and republishes the in-memory list so any SwiftUI view observing
+/// it (StatsView) updates live instead of only on next launch. Nothing ever
+/// leaves the machine.
+final class EventLogger: ObservableObject {
     static let shared = EventLogger()
 
+    @Published private(set) var events: [GuardEvent] = []
+
     private let fileURL: URL
-    private let queue = DispatchQueue(label: "hairguard.eventlogger")
+    private let ioQueue = DispatchQueue(label: "hairguard.eventlogger.io")
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -26,11 +30,22 @@ final class EventLogger {
         encoder.dateEncodingStrategy = .iso8601
         decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+
+        if let data = try? Data(contentsOf: fileURL) {
+            events = data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(GuardEvent.self, from: Data($0)) }
+        }
     }
 
     func log(type: String, duration: TimeInterval) {
         let event = GuardEvent(timestamp: Date(), type: type, durationSec: duration)
-        queue.async { [fileURL, encoder] in
+
+        if Thread.isMainThread {
+            events.append(event)
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.events.append(event) }
+        }
+
+        ioQueue.async { [fileURL, encoder] in
             guard let data = try? encoder.encode(event), let line = String(data: data, encoding: .utf8) else { return }
             if !FileManager.default.fileExists(atPath: fileURL.path) {
                 FileManager.default.createFile(atPath: fileURL.path, contents: nil)
@@ -39,13 +54,6 @@ final class EventLogger {
             defer { try? handle.close() }
             handle.seekToEndOfFile()
             handle.write((line + "\n").data(using: .utf8)!)
-        }
-    }
-
-    func loadAll() -> [GuardEvent] {
-        queue.sync {
-            guard let data = try? Data(contentsOf: fileURL) else { return [] }
-            return data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(GuardEvent.self, from: Data($0)) }
         }
     }
 }

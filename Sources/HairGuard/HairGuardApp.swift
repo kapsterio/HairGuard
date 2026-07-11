@@ -15,10 +15,11 @@ struct HairGuardApp: App {
         }
         .menuBarExtraStyle(.menu)
 
-        Window("HairGuard 统计", id: "stats") {
-            StatsView()
+        Window("HairGuard", id: "main") {
+            MainWindowView()
+                .environmentObject(appState)
         }
-        .defaultSize(width: 560, height: 420)
+        .defaultSize(width: 620, height: 520)
     }
 }
 

@@ -35,12 +35,7 @@ final class AppState: ObservableObject {
     }
 
     func toggleMonitoring() {
-        if isMonitoring {
-            camera.stop()
-            isMonitoring = false
-        } else {
-            camera.start()
-            isMonitoring = true
-        }
+        isMonitoring.toggle()
+        camera.setMonitoring(isMonitoring)
     }
 }

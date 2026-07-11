@@ -4,7 +4,11 @@ import CoreGraphics
 /// Estimated head/hair region derived from a detected face bounding box.
 /// Vision's face landmarks stop around the eyebrows, so the crown/hairline/
 /// temples are approximated as ellipses extending above and around the face box.
+/// `faceBoundingBox` is kept separately since it's the one piece that
+/// corresponds to something Vision actually detected (for display, so it's
+/// obvious to the user which shape is "your face" vs. a judgment threshold).
 struct HeadGeometry {
+    let faceBoundingBox: CGRect
     let center: CGPoint
     let hairRadius: CGSize
     let approachRadius: CGSize
@@ -24,9 +28,20 @@ struct HeadGeometry {
     }
 }
 
+/// One detected hand, as finger joint chains (each ordered from the knuckle
+/// nearest the wrist out to the fingertip) so the overlay can draw a
+/// skeleton instead of loose dots. A chain can be shorter than 4 points if
+/// Vision reported low confidence on some joints.
 struct HandSample {
-    let fingertips: [CGPoint]
     let wrist: CGPoint
+    let thumb: [CGPoint]
+    let index: [CGPoint]
+    let middle: [CGPoint]
+    let ring: [CGPoint]
+    let little: [CGPoint]
+
+    var fingerChains: [[CGPoint]] { [thumb, index, middle, ring, little] }
+    var fingertips: [CGPoint] { fingerChains.compactMap(\.last) }
 }
 
 struct FrameGeometry {
@@ -92,7 +107,7 @@ final class PoseAnalyzer {
         let hairRadius = CGSize(width: faceWidth * 0.75, height: faceHeight * 0.65)
         let approachRadius = CGSize(width: hairRadius.width * 1.6, height: hairRadius.height * 1.7)
 
-        return HeadGeometry(center: hairCenter, hairRadius: hairRadius, approachRadius: approachRadius)
+        return HeadGeometry(faceBoundingBox: box, center: hairCenter, hairRadius: hairRadius, approachRadius: approachRadius)
     }
 
     private static func extractHands(from results: [VNHumanHandPoseObservation]?) -> [HandSample] {
@@ -105,13 +120,16 @@ final class PoseAnalyzer {
                 return CGPoint(x: recognized.location.x, y: recognized.location.y)
             }
 
-            let tips = [
-                point(.thumbTip), point(.indexTip), point(.middleTip),
-                point(.ringTip), point(.littleTip)
-            ].compactMap { $0 }
+            guard let wrist = point(.wrist) else { return nil }
 
-            guard !tips.isEmpty, let wrist = point(.wrist) else { return nil }
-            return HandSample(fingertips: tips, wrist: wrist)
+            let thumb = [point(.thumbCMC), point(.thumbMP), point(.thumbIP), point(.thumbTip)].compactMap { $0 }
+            let index = [point(.indexMCP), point(.indexPIP), point(.indexDIP), point(.indexTip)].compactMap { $0 }
+            let middle = [point(.middleMCP), point(.middlePIP), point(.middleDIP), point(.middleTip)].compactMap { $0 }
+            let ring = [point(.ringMCP), point(.ringPIP), point(.ringDIP), point(.ringTip)].compactMap { $0 }
+            let little = [point(.littleMCP), point(.littlePIP), point(.littleDIP), point(.littleTip)].compactMap { $0 }
+
+            guard !(thumb.isEmpty && index.isEmpty && middle.isEmpty && ring.isEmpty && little.isEmpty) else { return nil }
+            return HandSample(wrist: wrist, thumb: thumb, index: index, middle: middle, ring: ring, little: little)
         }
     }
 }
