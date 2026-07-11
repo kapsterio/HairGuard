@@ -1,0 +1,22 @@
+Sources/HairGuard/ScreenLockObserver.swift
+  s_ae55c99f1f75a5::t_4f6dd62603ae19 1-32
+Sources/HairGuard/AppState.swift
+  s_ae55c99f1f75a5::t_c69b9292d75845 14-17,30-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.3",
+  "base_commit_sha": "dbbf1edae24f189e0097b81f1aa07cca24539359",
+  "prompts": {},
+  "logical_commit_id": "dbbf1edae24f189e0097b81f1aa07cca24539359",
+  "sessions": {
+    "s_ae55c99f1f75a5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64aa9ae1-cb3f-4aa3-9e50-5759ee4beb7c",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>"
+    }
+  }
+}
