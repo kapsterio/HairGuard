@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>HairGuard</string>
+	<key>CFBundleDisplayName</key>
+	<string>HairGuard</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.kapsterio.hairguard</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleExecutable</key>
+	<string>HairGuard</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>HairGuard 使用摄像头实时检测手部是否靠近或触碰头发，用于在你抓头发前后给出提醒。所有画面仅在本机实时处理，不会被保存或上传。</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Personal use.</string>
+</dict>
+</plist>
