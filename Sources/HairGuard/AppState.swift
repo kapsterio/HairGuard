@@ -11,6 +11,10 @@ final class AppState: ObservableObject {
 
     let camera: CameraController
     private var cancellables = Set<AnyCancellable>()
+    private let screenLockObserver = ScreenLockObserver()
+    /// Only true while monitoring was auto-paused for a lock *we* triggered,
+    /// so unlocking doesn't turn monitoring on if the user had it off already.
+    private var monitoringPausedByLock = false
 
     init() {
         camera = CameraController(settings: DetectionSettings.preset(.medium))
@@ -23,6 +27,24 @@ final class AppState: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] denied in self?.cameraDenied = denied }
             .store(in: &cancellables)
+
+        screenLockObserver.onLock = { [weak self] in self?.handleScreenLock() }
+        screenLockObserver.onUnlock = { [weak self] in self?.handleScreenUnlock() }
+        screenLockObserver.start()
+    }
+
+    private func handleScreenLock() {
+        guard isMonitoring else { return }
+        monitoringPausedByLock = true
+        isMonitoring = false
+        camera.setMonitoring(false)
+    }
+
+    private func handleScreenUnlock() {
+        guard monitoringPausedByLock else { return }
+        monitoringPausedByLock = false
+        isMonitoring = true
+        camera.setMonitoring(true)
     }
 
     var statusIconName: String {
