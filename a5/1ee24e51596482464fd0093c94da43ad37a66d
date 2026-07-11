@@ -1,0 +1,22 @@
+Sources/HairGuard/MainWindowView.swift
+  s_ae55c99f1f75a5::t_870176ade771fa 27
+Sources/HairGuard/WindowCloseObserver.swift
+  s_ae55c99f1f75a5::t_c934aa32d9c4f1 1-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.3",
+  "base_commit_sha": "a51ee24e51596482464fd0093c94da43ad37a66d",
+  "prompts": {},
+  "logical_commit_id": "a51ee24e51596482464fd0093c94da43ad37a66d",
+  "sessions": {
+    "s_ae55c99f1f75a5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64aa9ae1-cb3f-4aa3-9e50-5759ee4beb7c",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>"
+    }
+  }
+}
