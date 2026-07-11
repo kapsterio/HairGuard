@@ -1,0 +1,117 @@
+import Vision
+import CoreGraphics
+
+/// Estimated head/hair region derived from a detected face bounding box.
+/// Vision's face landmarks stop around the eyebrows, so the crown/hairline/
+/// temples are approximated as ellipses extending above and around the face box.
+struct HeadGeometry {
+    let center: CGPoint
+    let hairRadius: CGSize
+    let approachRadius: CGSize
+
+    private func normalizedDistance(to point: CGPoint, radius: CGSize) -> CGFloat {
+        let dx = (point.x - center.x) / max(radius.width, 0.001)
+        let dy = (point.y - center.y) / max(radius.height, 0.001)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+
+    func isInHairZone(_ point: CGPoint) -> Bool {
+        normalizedDistance(to: point, radius: hairRadius) <= 1.0
+    }
+
+    func isInApproachZone(_ point: CGPoint) -> Bool {
+        normalizedDistance(to: point, radius: approachRadius) <= 1.0
+    }
+}
+
+struct HandSample {
+    let fingertips: [CGPoint]
+    let wrist: CGPoint
+}
+
+struct FrameGeometry {
+    let head: HeadGeometry?
+    let hands: [HandSample]
+}
+
+/// Zone a hand can occupy relative to the estimated head/hair region.
+/// Ordered so `max(a, b)` picks the more "alert-worthy" zone.
+enum HandZone: Int, Comparable {
+    case none = 0
+    case approach = 1
+    case hair = 2
+
+    static func < (lhs: HandZone, rhs: HandZone) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+func classifyZone(_ frame: FrameGeometry) -> HandZone {
+    guard let head = frame.head else { return .none }
+    var best: HandZone = .none
+    for hand in frame.hands {
+        for point in hand.fingertips + [hand.wrist] {
+            if head.isInHairZone(point) {
+                best = max(best, .hair)
+            } else if head.isInApproachZone(point) {
+                best = max(best, .approach)
+            }
+        }
+    }
+    return best
+}
+
+final class PoseAnalyzer {
+    private let faceRequest = VNDetectFaceLandmarksRequest()
+    private let handRequest: VNDetectHumanHandPoseRequest = {
+        let request = VNDetectHumanHandPoseRequest()
+        request.maximumHandCount = 2
+        return request
+    }()
+
+    func analyze(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> FrameGeometry {
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
+        do {
+            try handler.perform([faceRequest, handRequest])
+        } catch {
+            return FrameGeometry(head: nil, hands: [])
+        }
+
+        let head = Self.extractHead(from: faceRequest.results)
+        let hands = Self.extractHands(from: handRequest.results)
+        return FrameGeometry(head: head, hands: hands)
+    }
+
+    private static func extractHead(from results: [VNFaceObservation]?) -> HeadGeometry? {
+        guard let face = results?.first else { return nil }
+        let box = face.boundingBox
+        let faceWidth = box.width
+        let faceHeight = box.height
+
+        // Face box top edge sits roughly at the eyebrows; the crown/hairline
+        // extends further up, and hair covers the sides/temples too.
+        let hairCenter = CGPoint(x: box.midX, y: box.maxY + faceHeight * 0.15)
+        let hairRadius = CGSize(width: faceWidth * 0.75, height: faceHeight * 0.65)
+        let approachRadius = CGSize(width: hairRadius.width * 1.6, height: hairRadius.height * 1.7)
+
+        return HeadGeometry(center: hairCenter, hairRadius: hairRadius, approachRadius: approachRadius)
+    }
+
+    private static func extractHands(from results: [VNHumanHandPoseObservation]?) -> [HandSample] {
+        guard let observations = results else { return [] }
+        return observations.compactMap { observation -> HandSample? in
+            guard let points = try? observation.recognizedPoints(.all) else { return nil }
+
+            func point(_ joint: VNHumanHandPoseObservation.JointName) -> CGPoint? {
+                guard let recognized = points[joint], recognized.confidence > 0.3 else { return nil }
+                return CGPoint(x: recognized.location.x, y: recognized.location.y)
+            }
+
+            let tips = [
+                point(.thumbTip), point(.indexTip), point(.middleTip),
+                point(.ringTip), point(.littleTip)
+            ].compactMap { $0 }
+
+            guard !tips.isEmpty, let wrist = point(.wrist) else { return nil }
+            return HandSample(fingertips: tips, wrist: wrist)
+        }
+    }
+}
