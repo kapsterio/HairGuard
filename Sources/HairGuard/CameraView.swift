@@ -3,20 +3,22 @@ import SwiftUI
 struct CameraView: View {
     @EnvironmentObject var appState: AppState
     // Observed directly (not just read through appState) because
-    // previewImage/lastGeometry are @Published on CameraController itself —
-    // reading them through a non-@ObservedObject reference doesn't trigger
+    // lastGeometry/videoDimensions are @Published on CameraController itself
+    // — reading them through a non-@ObservedObject reference doesn't trigger
     // a re-render when only *those* properties change, only when something
-    // on `appState` does. That previously made the feed appear to update
-    // only when a pull/approach event changed appState.currentState.
+    // on `appState` does.
     @ObservedObject var camera: CameraController
 
     var body: some View {
         VStack(spacing: 12) {
-            CameraFeedView(
-                image: camera.previewImage,
-                geometry: camera.lastGeometry,
-                state: appState.currentState
-            )
+            ZStack {
+                CameraPreviewLayerView(session: camera.captureSession)
+                OverlayCanvasView(
+                    videoDimensions: camera.videoDimensions,
+                    geometry: camera.lastGeometry,
+                    state: appState.currentState
+                )
+            }
             .aspectRatio(4.0 / 3.0, contentMode: .fit)
             .background(Color.black)
             .clipShape(RoundedRectangle(cornerRadius: 8))
