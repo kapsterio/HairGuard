@@ -1,0 +1,20 @@
+build.sh
+  s_ae55c99f1f75a5::t_dd3e9bcc6b4c5a 1-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.3",
+  "base_commit_sha": "5915af45d271bb83afc5f9b5062b505b0713c02a",
+  "prompts": {},
+  "logical_commit_id": "5915af45d271bb83afc5f9b5062b505b0713c02a",
+  "sessions": {
+    "s_ae55c99f1f75a5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64aa9ae1-cb3f-4aa3-9e50-5759ee4beb7c",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>"
+    }
+  }
+}
