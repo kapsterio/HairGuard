@@ -30,8 +30,8 @@ struct MenuBarContentView: View {
                 }
             }
 
-            Button("查看统计") {
-                openWindow(id: "stats")
+            Button("打开窗口") {
+                openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
             }
 
