@@ -75,10 +75,15 @@ func classifyZone(_ frame: FrameGeometry) -> HandZone {
 }
 
 final class PoseAnalyzer {
-    private let faceRequest = VNDetectFaceLandmarksRequest()
+    // Only `boundingBox` is ever read from the result, so the cheaper
+    // rectangles-only request is used instead of face-landmarks (which
+    // runs an extra landmark-regression pass we'd just discard).
+    private let faceRequest = VNDetectFaceRectanglesRequest()
     private let handRequest: VNDetectHumanHandPoseRequest = {
         let request = VNDetectHumanHandPoseRequest()
-        request.maximumHandCount = 2
+        // Hair-pulling is essentially always one-handed; tracking a single
+        // hand instead of two measurably cuts inference cost.
+        request.maximumHandCount = 1
         return request
     }()
 

@@ -1,31 +1,29 @@
 import CoreGraphics
 import SwiftUI
 
-/// Renders the live camera frame plus detection markers entirely in
-/// SwiftUI's own coordinate system (top-left origin, y down). Vision
-/// reports normalized points with a bottom-left origin (y up); every mapped
-/// point below goes through the same one-line flip against the actual
-/// on-screen image rect, so there's a single place to get this right rather
-/// than trusting a separate AVCaptureVideoPreviewLayer connection to agree
-/// with the orientation Vision analyzed.
-struct CameraFeedView: View {
-    let image: CGImage?
+/// Draws detection markers (face box, threshold zones, hand skeleton) on
+/// top of the live preview. Kept as a separate, lightweight vector-only
+/// layer — it doesn't touch the video frame itself, so it costs almost
+/// nothing to redraw at the analysis rate.
+///
+/// Vision reports normalized points with a bottom-left origin (y up);
+/// `videoDimensions` plus this view's own bounds are enough to compute the
+/// same aspect-fit rect `.resizeAspect` uses, so markers line up with the
+/// preview layer without needing anything from AVFoundation's preview-layer
+/// coordinate-conversion APIs.
+struct OverlayCanvasView: View {
+    let videoDimensions: CGSize?
     let geometry: FrameGeometry?
     let state: GuardState
 
     var body: some View {
         Canvas { context, size in
-            guard let image else { return }
+            guard let geometry, let videoDimensions else { return }
             let bounds = CGRect(origin: .zero, size: size)
-            let imageSize = CGSize(width: image.width, height: image.height)
-            let fitted = Self.aspectFitRect(imageSize: imageSize, in: bounds)
-
-            context.draw(Image(decorative: image, scale: 1, orientation: .up), in: fitted)
-
-            if let geometry {
-                Self.drawOverlay(&context, geometry: geometry, state: state, in: fitted)
-            }
+            let fitted = Self.aspectFitRect(imageSize: videoDimensions, in: bounds)
+            Self.drawOverlay(&context, geometry: geometry, state: state, in: fitted)
         }
+        .allowsHitTesting(false)
     }
 
     private static func aspectFitRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {

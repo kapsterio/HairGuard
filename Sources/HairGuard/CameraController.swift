@@ -1,6 +1,6 @@
 import AVFoundation
 import Combine
-import CoreImage
+import CoreMedia
 import QuartzCore
 import Vision
 
@@ -9,34 +9,39 @@ final class CameraController: NSObject, ObservableObject {
     /// Latest per-frame detection geometry, published only while monitoring
     /// is on. Drives the overlay markers in the app window.
     @Published var lastGeometry: FrameGeometry?
-    /// Latest camera frame, published whenever the preview window wants one.
-    /// Rendered ourselves (rather than via AVCaptureVideoPreviewLayer) so
-    /// overlay coordinates can be mapped with one simple, verifiable
-    /// formula instead of depending on AVFoundation's separate preview-layer
-    /// connection, which can end up orientated differently from the buffer
-    /// Vision actually analyzed.
-    @Published var previewImage: CGImage?
+    /// Pixel dimensions of the active capture format, published once it's
+    /// known so the overlay can compute the same aspect-fit rect that
+    /// `.resizeAspect` uses, without needing anything from the preview layer.
+    @Published var videoDimensions: CGSize?
 
     let stateMachine: DetectionStateMachine
+    /// Exposed so the view can attach an AVCaptureVideoPreviewLayer directly.
+    /// Video display goes through that (GPU-composited, effectively free)
+    /// rather than converting every frame to a CGImage ourselves.
+    var captureSession: AVCaptureSession { session }
 
     private let session = AVCaptureSession()
+    /// Only attached to the session while monitoring is on (see
+    /// `attachVisionOutput`/`detachVisionOutput`). Simply ignoring frames in
+    /// the delegate wasn't enough to save CPU: as long as this output is
+    /// attached, AVFoundation still has to format-convert every delivered
+    /// frame to BGRA for it, whether or not we do anything with the result.
+    /// The preview layer pulls frames straight from the session and never
+    /// needs this output at all.
     private let videoOutput = AVCaptureVideoDataOutput()
     private let processingQueue = DispatchQueue(label: "hairguard.camera.processing")
     private let analyzer = PoseAnalyzer()
-    private let ciContext = CIContext()
 
     private var configured = false
     private var isSessionRunning = false
     /// Camera runs whenever either is true: monitoring wants detection, or
-    /// the app window wants a live preview. Each downstream product (preview
-    /// image vs. Vision analysis) is gated independently so a preview-only
-    /// window doesn't run Vision, and background monitoring without the
-    /// window open doesn't waste time rendering frames nobody sees.
+    /// the app window wants a live preview.
     private var monitoringRequested = false
     private var previewRequested = false
 
-    private var lastFrameTime: CFTimeInterval = 0
-    private let minFrameInterval: CFTimeInterval = 1.0 / 12.0 // cap to ~12 fps
+    private var lastAnalysisTime: CFTimeInterval = 0
+    private let minAnalysisInterval: CFTimeInterval = 1.0 / 6.0
+    private let captureFrameRate: Int32 = 6
 
     init(settings: DetectionSettings) {
         stateMachine = DetectionStateMachine(settings: settings)
@@ -59,7 +64,10 @@ final class CameraController: NSObject, ObservableObject {
     /// window closed.
     func setMonitoring(_ on: Bool) {
         monitoringRequested = on
-        if !on {
+        if on {
+            attachVisionOutput()
+        } else {
+            detachVisionOutput()
             stateMachine.reset()
             lastGeometry = nil
         }
@@ -69,7 +77,6 @@ final class CameraController: NSObject, ObservableObject {
     /// Turns the raw camera preview on/off, independent of monitoring.
     func setPreviewActive(_ on: Bool) {
         previewRequested = on
-        if !on { previewImage = nil }
         updateSessionState()
     }
 
@@ -104,21 +111,56 @@ final class CameraController: NSObject, ObservableObject {
         guard !configured else { return }
         configured = true
 
+        let device = makeCaptureDevice()
+
         session.beginConfiguration()
         session.sessionPreset = .medium
 
-        if let device = makeCaptureDevice(),
-           let input = try? AVCaptureDeviceInput(device: device),
-           session.canAddInput(input) {
+        if let device, let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) {
             session.addInput(input)
         }
 
         videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: processingQueue)
-        if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
+        // Not added here: attached on demand only while monitoring is on.
 
         session.commitConfiguration()
+
+        // Must happen after the preset is committed: adding the input is
+        // what actually selects the device's activeFormat, and setting a
+        // frame-duration constraint before that gets silently discarded
+        // once the format changes underneath it.
+        if let device {
+            let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            videoDimensions = CGSize(width: CGFloat(dims.width), height: CGFloat(dims.height))
+            limitCaptureFrameRate(of: device)
+        }
+
+        if monitoringRequested {
+            attachVisionOutput()
+        }
+    }
+
+    private func attachVisionOutput() {
+        guard configured else { return }
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            guard !self.session.outputs.contains(self.videoOutput) else { return }
+            self.session.beginConfiguration()
+            if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
+            self.session.commitConfiguration()
+        }
+    }
+
+    private func detachVisionOutput() {
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.session.outputs.contains(self.videoOutput) else { return }
+            self.session.beginConfiguration()
+            self.session.removeOutput(self.videoOutput)
+            self.session.commitConfiguration()
+        }
     }
 
     private func makeCaptureDevice() -> AVCaptureDevice? {
@@ -127,42 +169,50 @@ final class CameraController: NSObject, ObservableObject {
         )
         return discovery.devices.first ?? AVCaptureDevice.default(for: .video)
     }
+
+    /// Caps the camera's own capture rate to roughly what Vision actually
+    /// consumes, so the sensor/ISP isn't doing full-rate work for frames
+    /// we're going to throttle away in `captureOutput` anyway.
+    ///
+    /// `activeVideoMinFrameDuration`/`activeVideoMaxFrameDuration` throw an
+    /// uncatchable Objective-C exception (not a Swift `Error`) if set outside
+    /// the current `activeFormat`'s supported range, which varies by camera —
+    /// so the target duration is clamped into that range before assigning,
+    /// rather than assuming every device accepts the exact target rate.
+    private func limitCaptureFrameRate(of device: AVCaptureDevice) {
+        guard let range = device.activeFormat.videoSupportedFrameRateRanges.first else { return }
+
+        var duration = CMTime(value: 1, timescale: captureFrameRate)
+        if duration < range.minFrameDuration { duration = range.minFrameDuration }
+        if duration > range.maxFrameDuration { duration = range.maxFrameDuration }
+
+        do {
+            try device.lockForConfiguration()
+            device.activeVideoMinFrameDuration = duration
+            device.activeVideoMaxFrameDuration = duration
+            device.unlockForConfiguration()
+        } catch {
+            // Non-fatal: the per-frame throttle in captureOutput still applies.
+        }
+    }
 }
 
 extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        let wantsPreview = previewRequested
-        let wantsAnalysis = monitoringRequested
-        guard wantsPreview || wantsAnalysis else { return }
+        guard monitoringRequested else { return }
 
         let now = CACurrentMediaTime()
-        guard now - lastFrameTime >= minFrameInterval else { return }
-        lastFrameTime = now
+        guard now - lastAnalysisTime >= minAnalysisInterval else { return }
+        lastAnalysisTime = now
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-
-        let image = wantsPreview ? Self.makeCGImage(from: pixelBuffer, context: ciContext) : nil
-
-        var geometry: FrameGeometry?
-        var zone: HandZone = .none
-        if wantsAnalysis {
-            let frame = analyzer.analyze(pixelBuffer: pixelBuffer, orientation: .up)
-            geometry = frame
-            zone = classifyZone(frame)
-        }
+        let frame = analyzer.analyze(pixelBuffer: pixelBuffer, orientation: .up)
+        let zone = classifyZone(frame)
 
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if wantsPreview { self.previewImage = image }
-            if wantsAnalysis, let geometry {
-                self.lastGeometry = geometry
-                self.stateMachine.update(zone: zone)
-            }
+            guard let self, self.monitoringRequested else { return }
+            self.lastGeometry = frame
+            self.stateMachine.update(zone: zone)
         }
-    }
-
-    private static func makeCGImage(from pixelBuffer: CVPixelBuffer, context: CIContext) -> CGImage? {
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        return context.createCGImage(ciImage, from: ciImage.extent)
     }
 }
