@@ -1,0 +1,50 @@
+Sources/HairGuard/StatsView.swift
+  s_ae55c99f1f75a5::t_bc46eeda5928cd 5,12-48
+README.md
+  s_ae55c99f1f75a5::t_0d38a23ef1514b 20-21,25-37
+  s_ae55c99f1f75a5::t_01516753ce3463 38
+Sources/HairGuard/CameraFeedView.swift
+  s_ae55c99f1f75a5::t_dedd1fc874f512 1-107
+Sources/HairGuard/AppState.swift
+  s_ae55c99f1f75a5::t_4fb0f2f42dd3e8 38-39
+Sources/HairGuard/MainWindowView.swift
+  s_ae55c99f1f75a5::t_4edf473b677d3a 11
+  s_ae55c99f1f75a5::t_e65b4bc4a8e1e0 1-10,12-20
+Sources/HairGuard/CameraController.swift
+  s_ae55c99f1f75a5::t_f808706dd7740d 9,11,29-30,35-37,54-71,73-82,85-86,95,98,137
+  s_ae55c99f1f75a5::t_d77b931efe81e3 3,10,12-18,26,31-34,39,72,134-136,144-153,155-160,162-166
+  s_ae55c99f1f75a5::t_4d61e7e37c6560 83-84
+  s_ae55c99f1f75a5::t_da45019854540e 143
+  s_ae55c99f1f75a5::t_a16afff69c13d7 167
+Sources/HairGuard/HairGuardApp.swift
+  s_ae55c99f1f75a5::t_a95ff7a06c323d 18-20,22
+Sources/HairGuard/MenuBarContentView.swift
+  s_ae55c99f1f75a5::t_e0394e615bc080 33-34
+Sources/HairGuard/PoseAnalyzer.swift
+  s_ae55c99f1f75a5::t_43049f55166885 7-9,11,31-34,37-44,110,123,125-132
+Sources/HairGuard/EventLogger.swift
+  s_ae55c99f1f75a5::t_0ada30bfcb0b82 10-13,16-17,19,33-36,41-48
+Sources/HairGuard/CameraView.swift
+  s_ae55c99f1f75a5::t_8033e0ac331958 1-4,12-14,18-49,52-76
+  s_ae55c99f1f75a5::t_f40142b6625a4e 50-51
+  s_ae55c99f1f75a5::t_70f113e06b059f 5-11,16-17
+  s_ae55c99f1f75a5::t_00dc22180d1253 15
+  s_ae55c99f1f75a5::t_2f7f566ae8c08d 77-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.3",
+  "base_commit_sha": "47a41a99bcf9e0a8e66ca3ea926c3ca374c2d053",
+  "prompts": {},
+  "logical_commit_id": "47a41a99bcf9e0a8e66ca3ea926c3ca374c2d053",
+  "sessions": {
+    "s_ae55c99f1f75a5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64aa9ae1-cb3f-4aa3-9e50-5759ee4beb7c",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>"
+    }
+  }
+}
