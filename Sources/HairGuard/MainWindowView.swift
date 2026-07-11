@@ -24,6 +24,7 @@ struct MainWindowView: View {
                 .tag(Tab.stats)
         }
         .frame(minWidth: 560, minHeight: 460)
+        .background(WindowCloseObserver { appState.camera.setPreviewActive(false) })
         .onAppear { updatePreviewState() }
         .onDisappear { appState.camera.setPreviewActive(false) }
         .onChange(of: selectedTab) { _, _ in updatePreviewState() }
