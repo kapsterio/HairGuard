@@ -1,0 +1,36 @@
+Sources/HairGuard/CameraView.swift
+  s_ae55c99f1f75a5::t_e2971b4e8599e8 6-7,9,14-21
+README.md
+  s_ae55c99f1f75a5::t_781cd905e57423 34-35
+Sources/HairGuard/MainWindowView.swift
+  s_ae55c99f1f75a5::t_13d78e1ca19997 4-7,10-16,18,21,24,27,29-33
+Sources/HairGuard/CameraController.swift
+  s_ae55c99f1f75a5::t_c3b3f20cabe438 3,42,171-172,182,189-190,193-196
+  s_ae55c99f1f75a5::t_da4d81b5d6af07 176-180,183-184,186-188,191-192
+  s_ae55c99f1f75a5::t_00a515c38a2468 20,24-30,38,43-44,67-70,126,139-163,174-175,181,185
+  s_ae55c99f1f75a5::t_adc36c1f9da9dd 12-15,18-19,21,114-115,119,129-138,173,202,205-206,209-210,213-215
+  s_ae55c99f1f75a5::t_b30ca81efc150b 197
+Sources/HairGuard/PoseAnalyzer.swift
+  s_ae55c99f1f75a5::t_245a05742e2273 78-81,84-86
+Sources/HairGuard/CameraPreviewLayerView.swift
+  s_ae55c99f1f75a5::t_6381482958b310 1-42
+Sources/HairGuard/OverlayCanvasView.swift
+  s_ae55c99f1f75a5::t_4878e764a18af9 4-15,21,23-24,26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.3",
+  "base_commit_sha": "c50019a751ecefb945bdeb448ae0e154e2798b8c",
+  "prompts": {},
+  "logical_commit_id": "c50019a751ecefb945bdeb448ae0e154e2798b8c",
+  "sessions": {
+    "s_ae55c99f1f75a5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64aa9ae1-cb3f-4aa3-9e50-5759ee4beb7c",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>"
+    }
+  }
+}
