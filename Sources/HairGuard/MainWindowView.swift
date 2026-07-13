@@ -12,6 +12,7 @@ struct MainWindowView: View {
     private enum Tab {
         case camera
         case stats
+        case screenshots
     }
 
     var body: some View {
@@ -22,6 +23,9 @@ struct MainWindowView: View {
             StatsView()
                 .tabItem { Label("统计", systemImage: "chart.bar") }
                 .tag(Tab.stats)
+            ScreenshotsView()
+                .tabItem { Label("截图", systemImage: "photo.on.rectangle") }
+                .tag(Tab.screenshots)
         }
         .frame(minWidth: 560, minHeight: 460)
         .background(WindowCloseObserver { appState.camera.setPreviewActive(false) })
