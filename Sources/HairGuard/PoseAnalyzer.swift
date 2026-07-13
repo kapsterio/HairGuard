@@ -32,8 +32,11 @@ struct HeadGeometry {
         isAtOrAboveCenter(point) && normalizedDistance(to: point, radius: hairRadius) <= 1.0
     }
 
+    // Unlike the hair zone, the approach/warning zone is a full circle: it's
+    // meant as an early, all-around "hand is nearing the head" cue rather
+    // than a directional gesture check.
     func isInApproachZone(_ point: CGPoint) -> Bool {
-        isAtOrAboveCenter(point) && normalizedDistance(to: point, radius: approachRadius) <= 1.0
+        normalizedDistance(to: point, radius: approachRadius) <= 1.0
     }
 }
 
@@ -68,14 +71,14 @@ enum HandZone: Int, Comparable {
     static func < (lhs: HandZone, rhs: HandZone) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-func classifyZone(_ frame: FrameGeometry) -> HandZone {
+func classifyZone(_ frame: FrameGeometry, approachEnabled: Bool = true) -> HandZone {
     guard let head = frame.head else { return .none }
     var best: HandZone = .none
     for hand in frame.hands {
         for point in hand.fingertips + [hand.wrist] {
             if head.isInHairZone(point) {
                 best = max(best, .hair)
-            } else if head.isInApproachZone(point) {
+            } else if approachEnabled && head.isInApproachZone(point) {
                 best = max(best, .approach)
             }
         }
@@ -115,11 +118,16 @@ final class PoseAnalyzer {
         let faceWidth = box.width
         let faceHeight = box.height
 
-        // Face box top edge sits roughly at the eyebrows; the crown/hairline
-        // extends further up, and hair covers the sides/temples too.
-        let hairCenter = CGPoint(x: box.midX, y: box.maxY + faceHeight * 0.15)
-        let hairRadius = CGSize(width: faceWidth * 0.75, height: faceHeight * 0.65)
-        let approachRadius = CGSize(width: hairRadius.width * 1.6, height: hairRadius.height * 1.7)
+        // Face box top edge sits roughly at the eyebrows. The zone center is
+        // pulled down further still, to eye level, so the flat edge of the
+        // upper-half hair zone reaches down past the brows to the eyes;
+        // radius.height is grown by the same amount so the crown/temple
+        // reach stays the same as before.
+        let hairCenter = CGPoint(x: box.midX, y: box.maxY - faceHeight * 0.15)
+        let hairRadius = CGSize(width: faceWidth * 0.75, height: faceHeight * 0.95)
+        // Smaller, full-circle warning ring — just enough larger than the
+        // hair zone to give an early cue before the hand actually enters it.
+        let approachRadius = CGSize(width: hairRadius.width * 1.25, height: hairRadius.height * 1.25)
 
         return HeadGeometry(faceBoundingBox: box, center: hairCenter, hairRadius: hairRadius, approachRadius: approachRadius)
     }
