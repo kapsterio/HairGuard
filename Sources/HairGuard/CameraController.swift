@@ -216,7 +216,16 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
             guard let self, self.monitoringRequested else { return }
             self.lastGeometry = frame
             let zone = classifyZone(frame, approachEnabled: self.approachWarningEnabled)
+            let wasPulling = self.stateMachine.state == .pulling
             self.stateMachine.update(zone: zone)
+            if !wasPulling, self.stateMachine.state == .pulling {
+                PullScreenshotService.shared.capture(
+                    pixelBuffer: pixelBuffer,
+                    geometry: frame,
+                    state: self.stateMachine.state,
+                    approachWarningEnabled: self.approachWarningEnabled
+                )
+            }
         }
     }
 }
