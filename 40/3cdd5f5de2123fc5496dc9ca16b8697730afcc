@@ -1,0 +1,27 @@
+Sources/HairGuard/OverlayCanvasView.swift
+  s_db24fe7aa3b511::t_5a732bc326f7e4 54-60,62,64-67
+  s_db24fe7aa3b511::t_b8a965d158edca 92,97
+Sources/HairGuard/PoseAnalyzer.swift
+  s_db24fe7aa3b511::t_f09d24a78e823c 140-150,154-160,168,171
+  s_db24fe7aa3b511::t_a26f205d64654b 151
+  s_db24fe7aa3b511::t_1aa5ac7e310342 4-18,28-33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.12",
+  "base_commit_sha": "403cdd5f5de2123fc5496dc9ca16b8697730afcc",
+  "prompts": {},
+  "logical_commit_id": "403cdd5f5de2123fc5496dc9ca16b8697730afcc",
+  "sessions": {
+    "s_db24fe7aa3b511": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0f105a2e-5ccf-490d-b1c4-741de8ea2ada",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>",
+      "total_additions": 72,
+      "total_deletions": 30
+    }
+  }
+}
