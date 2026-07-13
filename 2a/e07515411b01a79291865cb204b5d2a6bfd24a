@@ -1,0 +1,24 @@
+Sources/HairGuard/MainWindowView.swift
+  s_db24fe7aa3b511::t_8c95104f21110f 15,26-28
+Sources/HairGuard/CameraController.swift
+  s_db24fe7aa3b511::t_33ca63692eb15f 219,221-228
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.12",
+  "base_commit_sha": "2ae07515411b01a79291865cb204b5d2a6bfd24a",
+  "prompts": {},
+  "logical_commit_id": "2ae07515411b01a79291865cb204b5d2a6bfd24a",
+  "sessions": {
+    "s_db24fe7aa3b511": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0f105a2e-5ccf-490d-b1c4-741de8ea2ada",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>",
+      "total_additions": 309,
+      "total_deletions": 51
+    }
+  }
+}
