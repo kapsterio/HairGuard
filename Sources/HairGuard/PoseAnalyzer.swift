@@ -118,13 +118,25 @@ final class PoseAnalyzer {
         let faceWidth = box.width
         let faceHeight = box.height
 
+        // As the head turns away from frontal (yaw), Vision's face box
+        // narrows faster than the actual visible head width does: the
+        // detected eyes/nose/mouth cluster more centrally while more of the
+        // temple/hairline on the far side comes into view. `yaw` (populated
+        // by VNDetectFaceRectanglesRequest's default revision, no landmarks
+        // pass needed) measures that turn, so the zone width is widened in
+        // proportion to it — magnitude only, since the sign convention isn't
+        // worth relying on for a coarse compensation like this.
+        let yaw = face.yaw.map { CGFloat(truncating: $0) } ?? 0
+        let clampedYaw: CGFloat = min(abs(yaw), .pi / 2)
+        let turnWidening: CGFloat = 1 + (clampedYaw / (.pi / 2)) * 0.6
+
         // Face box top edge sits roughly at the eyebrows. The zone center is
         // pulled down further still, to eye level, so the flat edge of the
         // upper-half hair zone reaches down past the brows to the eyes;
         // radius.height is grown by the same amount so the crown/temple
         // reach stays the same as before.
         let hairCenter = CGPoint(x: box.midX, y: box.maxY - faceHeight * 0.15)
-        let hairRadius = CGSize(width: faceWidth * 0.75, height: faceHeight * 0.95)
+        let hairRadius = CGSize(width: faceWidth * 0.75 * turnWidening, height: faceHeight * 0.95)
         // Smaller, full-circle warning ring — just enough larger than the
         // hair zone to give an early cue before the hand actually enters it.
         let approachRadius = CGSize(width: hairRadius.width * 1.25, height: hairRadius.height * 1.25)
