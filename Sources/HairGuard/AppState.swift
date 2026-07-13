@@ -8,6 +8,9 @@ final class AppState: ObservableObject {
     @Published var sensitivity: Sensitivity = .medium {
         didSet { camera.stateMachine.settings = DetectionSettings.preset(sensitivity) }
     }
+    @Published var approachWarningEnabled = true {
+        didSet { camera.approachWarningEnabled = approachWarningEnabled }
+    }
 
     let camera: CameraController
     private var cancellables = Set<AnyCancellable>()

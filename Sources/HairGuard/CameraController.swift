@@ -15,6 +15,10 @@ final class CameraController: NSObject, ObservableObject {
     @Published var videoDimensions: CGSize?
 
     let stateMachine: DetectionStateMachine
+    /// Only ever read/written on the main thread (see `captureOutput`), so
+    /// no synchronization is needed despite the capture delegate running on
+    /// `processingQueue`.
+    var approachWarningEnabled = true
     /// Exposed so the view can attach an AVCaptureVideoPreviewLayer directly.
     /// Video display goes through that (GPU-composited, effectively free)
     /// rather than converting every frame to a CGImage ourselves.
@@ -207,11 +211,11 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let frame = analyzer.analyze(pixelBuffer: pixelBuffer, orientation: .up)
-        let zone = classifyZone(frame)
 
         DispatchQueue.main.async { [weak self] in
             guard let self, self.monitoringRequested else { return }
             self.lastGeometry = frame
+            let zone = classifyZone(frame, approachEnabled: self.approachWarningEnabled)
             self.stateMachine.update(zone: zone)
         }
     }
