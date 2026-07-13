@@ -1,0 +1,32 @@
+Sources/HairGuard/PullScreenshotService.swift
+  s_db24fe7aa3b511::t_bae2ff7412e6a3 1-4,11-15,20-21,24-36,39-40,57-76,80,88-89,91-93
+  s_db24fe7aa3b511::t_7e98678313ea0d 5-10,16-19,22-23,37-38,41-53,77-79
+  s_db24fe7aa3b511::t_469e421076c2c3 54-56
+  s_db24fe7aa3b511::t_4eed22e08bbd6f 81-87,90
+Sources/HairGuard/MainWindowView.swift
+  s_db24fe7aa3b511::t_8c95104f21110f 15,26-28
+Sources/HairGuard/CameraController.swift
+  s_db24fe7aa3b511::t_33ca63692eb15f 219,221-228
+Sources/HairGuard/ScreenshotsView.swift
+  s_db24fe7aa3b511::t_50f5907ef6a958 91
+  s_db24fe7aa3b511::t_e817d4dd1c9faa 1-90,92-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.12",
+  "base_commit_sha": "5dad11f6c364514a9fa5e9e19ba24e961ae1c3b1",
+  "prompts": {},
+  "logical_commit_id": "2ae07515411b01a79291865cb204b5d2a6bfd24a",
+  "sessions": {
+    "s_db24fe7aa3b511": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0f105a2e-5ccf-490d-b1c4-741de8ea2ada",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>",
+      "total_additions": 309,
+      "total_deletions": 51
+    }
+  }
+}
