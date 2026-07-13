@@ -51,20 +51,20 @@ struct OverlayCanvasView: View {
         return CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
     }
 
-    private static func ellipseRect(center: CGPoint, radius: CGSize, in fitted: CGRect) -> CGRect {
-        mapRect(CGRect(x: center.x - radius.width, y: center.y - radius.height, width: radius.width * 2, height: radius.height * 2), in: fitted)
-    }
-
-    /// Traces only the upper half of the threshold ellipse — the half at or
-    /// above `center` in Vision's y-up space — plus the flat diameter edge
-    /// closing it into a half-moon, matching `HeadGeometry.isAtOrAboveCenter`
-    /// so the drawn shape reflects what's actually being checked.
-    private static func upperHalfEllipsePath(center: CGPoint, radius: CGSize, in fitted: CGRect) -> Path {
+    /// Traces a threshold ellipse whose left/right horizontal radius can
+    /// differ (mirroring `HeadGeometry.AsymmetricRadius`, used to widen the
+    /// far side and narrow the near side of a turned head). `angleSpan`
+    /// covers `0...2π` for a full loop or `0...π` for just the upper half
+    /// (closed off with a flat diameter edge), matching what each zone's
+    /// `isIn...Zone` check actually tests.
+    private static func thresholdEllipsePath(center: CGPoint, radius: AsymmetricRadius, angleSpan: Double, in fitted: CGRect) -> Path {
         var path = Path()
-        let segments = 48
+        let segments = 64
         for i in 0...segments {
-            let t = Double.pi * Double(i) / Double(segments)
-            let visionPoint = CGPoint(x: center.x + cos(t) * radius.width, y: center.y + sin(t) * radius.height)
+            let t = angleSpan * Double(i) / Double(segments)
+            let cosT = CGFloat(cos(t))
+            let width = cosT >= 0 ? radius.rightWidth : radius.leftWidth
+            let visionPoint = CGPoint(x: center.x + cosT * width, y: center.y + CGFloat(sin(t)) * radius.height)
             let screenPoint = mapPoint(visionPoint, in: fitted)
             if i == 0 {
                 path.move(to: screenPoint)
@@ -89,12 +89,12 @@ struct OverlayCanvasView: View {
             // Not drawn at all when the warning toggle is off, since there's
             // no zone actually being checked in that case.
             if approachWarningEnabled {
-                let approachPath = Path(ellipseIn: ellipseRect(center: head.center, radius: head.approachRadius, in: fitted))
+                let approachPath = thresholdEllipsePath(center: head.center, radius: head.approachRadius, angleSpan: 2 * .pi, in: fitted)
                 context.stroke(approachPath, with: .color(.yellow), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
             }
 
             let hairColor: Color = state == .pulling ? .red : .orange
-            let hairPath = upperHalfEllipsePath(center: head.center, radius: head.hairRadius, in: fitted)
+            let hairPath = thresholdEllipsePath(center: head.center, radius: head.hairRadius, angleSpan: .pi, in: fitted)
             context.stroke(hairPath, with: .color(hairColor), style: StrokeStyle(lineWidth: state == .pulling ? 2.5 : 1.5, dash: [6, 4]))
         }
 
