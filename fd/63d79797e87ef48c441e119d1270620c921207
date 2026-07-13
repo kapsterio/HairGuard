@@ -1,0 +1,24 @@
+README.md
+  s_db24fe7aa3b511::t_0b84b261bd9f9e 39-41
+  s_db24fe7aa3b511::t_a6c29bf74b0749 71-74
+  s_db24fe7aa3b511::t_6f91dd44abfb84 11-19,22-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.12",
+  "base_commit_sha": "fd63d79797e87ef48c441e119d1270620c921207",
+  "prompts": {},
+  "logical_commit_id": "fd63d79797e87ef48c441e119d1270620c921207",
+  "sessions": {
+    "s_db24fe7aa3b511": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0f105a2e-5ccf-490d-b1c4-741de8ea2ada",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>",
+      "total_additions": 90,
+      "total_deletions": 38
+    }
+  }
+}
