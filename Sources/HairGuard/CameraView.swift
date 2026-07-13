@@ -16,7 +16,8 @@ struct CameraView: View {
                 OverlayCanvasView(
                     videoDimensions: camera.videoDimensions,
                     geometry: camera.lastGeometry,
-                    state: appState.currentState
+                    state: appState.currentState,
+                    approachWarningEnabled: appState.approachWarningEnabled
                 )
             }
             .aspectRatio(4.0 / 3.0, contentMode: .fit)
@@ -41,6 +42,8 @@ struct CameraView: View {
                 Button(appState.isMonitoring ? "暂停监测" : "开始监测") {
                     appState.toggleMonitoring()
                 }
+                Toggle("预警提醒", isOn: $appState.approachWarningEnabled)
+                    .toggleStyle(.checkbox)
                 Spacer()
                 Circle()
                     .fill(statusColor)
@@ -49,7 +52,7 @@ struct CameraView: View {
                     .foregroundStyle(.secondary)
             }
 
-            LegendView()
+            LegendView(approachWarningEnabled: appState.approachWarningEnabled)
 
             Text("画面仅本机实时处理用于显示检测框，不会被保存或上传。")
                 .font(.caption2)
@@ -81,12 +84,16 @@ struct CameraView: View {
 /// zones (ellipses) aren't actual detections the way the face box and hand
 /// skeleton are.
 private struct LegendView: View {
+    let approachWarningEnabled: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             LegendRow(swatch: AnyView(RoundedRectangle(cornerRadius: 2).stroke(.cyan, lineWidth: 2).frame(width: 14, height: 10)),
                       text: "青色方框 = Vision 实际检测到的人脸位置")
-            LegendRow(swatch: AnyView(Circle().stroke(.yellow, style: StrokeStyle(lineWidth: 1, dash: [3, 2])).frame(width: 12, height: 12)),
-                      text: "黄色虚线圆 = 预警区（手进入即触发轻提醒）")
+            if approachWarningEnabled {
+                LegendRow(swatch: AnyView(Circle().stroke(.yellow, style: StrokeStyle(lineWidth: 1, dash: [3, 2])).frame(width: 12, height: 12)),
+                          text: "黄色虚线圆 = 预警区（手进入即触发轻提醒）")
+            }
             LegendRow(swatch: AnyView(Circle().stroke(.orange, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 12, height: 12)),
                       text: "橙/红色虚线圆 = 头发区（手进入即触发强提醒，红=正在判定为拔）")
             LegendRow(swatch: AnyView(HStack(spacing: 1) { Circle().fill(.green).frame(width: 5, height: 5); Circle().fill(.blue).frame(width: 5, height: 5) }),

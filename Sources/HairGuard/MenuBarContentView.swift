@@ -30,6 +30,15 @@ struct MenuBarContentView: View {
                 }
             }
 
+            Button {
+                appState.approachWarningEnabled.toggle()
+            } label: {
+                HStack {
+                    Text("预警提醒")
+                    if appState.approachWarningEnabled { Image(systemName: "checkmark") }
+                }
+            }
+
             Button("打开窗口") {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
