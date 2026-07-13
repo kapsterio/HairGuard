@@ -1,6 +1,21 @@
 import Vision
 import CoreGraphics
 
+/// Horizontal radius that can differ left vs. right of center. Used so a
+/// turned head can widen the zone on the far side (more temple/hairline
+/// exposed) while narrowing it on the near side (turning toward the camera,
+/// less hair there than a frontal face would have) instead of just scaling
+/// the whole ellipse up symmetrically. Vertical radius stays symmetric.
+struct AsymmetricRadius {
+    let leftWidth: CGFloat
+    let rightWidth: CGFloat
+    let height: CGFloat
+
+    static func * (radius: AsymmetricRadius, scale: CGFloat) -> AsymmetricRadius {
+        AsymmetricRadius(leftWidth: radius.leftWidth * scale, rightWidth: radius.rightWidth * scale, height: radius.height * scale)
+    }
+}
+
 /// Estimated head/hair region derived from a detected face bounding box.
 /// Vision's face landmarks stop around the eyebrows, so the crown/hairline/
 /// temples are approximated as ellipses extending above and around the face box.
@@ -10,11 +25,12 @@ import CoreGraphics
 struct HeadGeometry {
     let faceBoundingBox: CGRect
     let center: CGPoint
-    let hairRadius: CGSize
-    let approachRadius: CGSize
+    let hairRadius: AsymmetricRadius
+    let approachRadius: AsymmetricRadius
 
-    private func normalizedDistance(to point: CGPoint, radius: CGSize) -> CGFloat {
-        let dx = (point.x - center.x) / max(radius.width, 0.001)
+    private func normalizedDistance(to point: CGPoint, radius: AsymmetricRadius) -> CGFloat {
+        let width = point.x >= center.x ? radius.rightWidth : radius.leftWidth
+        let dx = (point.x - center.x) / max(width, 0.001)
         let dy = (point.y - center.y) / max(radius.height, 0.001)
         return (dx * dx + dy * dy).squareRoot()
     }
@@ -121,14 +137,27 @@ final class PoseAnalyzer {
         // As the head turns away from frontal (yaw), Vision's face box
         // narrows faster than the actual visible head width does: the
         // detected eyes/nose/mouth cluster more centrally while more of the
-        // temple/hairline on the far side comes into view. `yaw` (populated
-        // by VNDetectFaceRectanglesRequest's default revision, no landmarks
-        // pass needed) measures that turn, so the zone width is widened in
-        // proportion to it — magnitude only, since the sign convention isn't
-        // worth relying on for a coarse compensation like this.
+        // temple/hairline on the far side comes into view — and the near
+        // side (turning toward the camera, exposing the ear) has less hair
+        // to cover than a frontal face would, so it should narrow rather
+        // than just inherit the same symmetric widening. `yaw` (populated by
+        // VNDetectFaceRectanglesRequest's default revision, no landmarks
+        // pass needed) measures that turn.
+        //
+        // Vision doesn't document which sign of yaw maps to which screen
+        // side, so `positiveYawWidensRightSide` encodes that as a single,
+        // easily-flippable guess — if the wide side ends up on the wrong
+        // side of the face in testing, flip this constant.
+        let positiveYawWidensRightSide = false
         let yaw = face.yaw.map { CGFloat(truncating: $0) } ?? 0
         let clampedYaw: CGFloat = min(abs(yaw), .pi / 2)
-        let turnWidening: CGFloat = 1 + (clampedYaw / (.pi / 2)) * 0.6
+        let turnAmount: CGFloat = clampedYaw / (.pi / 2)
+        let baseWidth = faceWidth * 0.75
+        let farWidth = baseWidth * (1 + turnAmount * 0.6)
+        let nearWidth = baseWidth * (1 - turnAmount * 0.4)
+        let widensRight = (yaw >= 0) == positiveYawWidensRightSide
+        let rightWidth = widensRight ? farWidth : nearWidth
+        let leftWidth = widensRight ? nearWidth : farWidth
 
         // Face box top edge sits roughly at the eyebrows. The zone center is
         // pulled down further still, to eye level, so the flat edge of the
@@ -136,10 +165,10 @@ final class PoseAnalyzer {
         // radius.height is grown by the same amount so the crown/temple
         // reach stays the same as before.
         let hairCenter = CGPoint(x: box.midX, y: box.maxY - faceHeight * 0.15)
-        let hairRadius = CGSize(width: faceWidth * 0.75 * turnWidening, height: faceHeight * 0.95)
+        let hairRadius = AsymmetricRadius(leftWidth: leftWidth, rightWidth: rightWidth, height: faceHeight * 0.95)
         // Smaller, full-circle warning ring — just enough larger than the
         // hair zone to give an early cue before the hand actually enters it.
-        let approachRadius = CGSize(width: hairRadius.width * 1.25, height: hairRadius.height * 1.25)
+        let approachRadius = hairRadius * 1.25
 
         return HeadGeometry(faceBoundingBox: box, center: hairCenter, hairRadius: hairRadius, approachRadius: approachRadius)
     }
