@@ -19,12 +19,21 @@ struct HeadGeometry {
         return (dx * dx + dy * dy).squareRoot()
     }
 
+    // Vision's coordinate space has y increasing upward, so "at or above
+    // center" is the half containing the crown/temples, and excludes the
+    // mouth/chin — this is what keeps a raised drink from reading as a
+    // hand-to-hair gesture, since the zones are only ever checked above
+    // the hairline center point.
+    private func isAtOrAboveCenter(_ point: CGPoint) -> Bool {
+        point.y >= center.y
+    }
+
     func isInHairZone(_ point: CGPoint) -> Bool {
-        normalizedDistance(to: point, radius: hairRadius) <= 1.0
+        isAtOrAboveCenter(point) && normalizedDistance(to: point, radius: hairRadius) <= 1.0
     }
 
     func isInApproachZone(_ point: CGPoint) -> Bool {
-        normalizedDistance(to: point, radius: approachRadius) <= 1.0
+        isAtOrAboveCenter(point) && normalizedDistance(to: point, radius: approachRadius) <= 1.0
     }
 }
 
