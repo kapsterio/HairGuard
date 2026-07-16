@@ -1,0 +1,39 @@
+Sources/HairGuard/PullScreenshotService.swift
+  s_db24fe7aa3b511::t_19f16d6a5c8834 93-104
+Sources/HairGuard/ScreenshotsView.swift
+  s_db8e2ab084e3af::t_6fe9144664f3ab 2
+  s_db8e2ab084e3af::t_f50502d2ef9581 256-263,270
+  s_db8e2ab084e3af::t_1c8a4e339b036a 160-164
+  s_db8e2ab084e3af::t_0191e4a49f20bc 216-221,224,236-255,264-269
+  s_db8e2ab084e3af::t_e00a3eef777940 222-223,225-228
+  s_db24fe7aa3b511::t_52a04b84b2d1dd 8-9,12-21,33-81,84-118,120,126-138,152-156,158,166,168-176,178-183,185-201,208-214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.12",
+  "base_commit_sha": "b1ce9e865212d0adf3b6f7f410a3a3f3717a3ada",
+  "prompts": {},
+  "logical_commit_id": "b1ce9e865212d0adf3b6f7f410a3a3f3717a3ada",
+  "sessions": {
+    "s_db24fe7aa3b511": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0f105a2e-5ccf-490d-b1c4-741de8ea2ada",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>",
+      "total_additions": 476,
+      "total_deletions": 87
+    },
+    "s_db8e2ab084e3af": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e519b1d-6971-4fc8-a12a-432f06795eb7",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "Zhang Heng <zhangheng.johnny@bigo.sg>",
+      "total_additions": 66,
+      "total_deletions": 13
+    }
+  }
+}
