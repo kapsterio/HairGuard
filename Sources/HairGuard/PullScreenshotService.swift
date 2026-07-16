@@ -90,4 +90,16 @@ final class PullScreenshotService: ObservableObject {
             try? data.write(to: url)
         }
     }
+
+    /// Removes from the in-memory (published) list immediately so the UI
+    /// updates without waiting on disk I/O; the actual file removal happens
+    /// on `ioQueue`, same split as `capture`'s write.
+    func delete(_ items: [PullScreenshot]) {
+        let urls = Set(items.map(\.url))
+        guard !urls.isEmpty else { return }
+        screenshots.removeAll { urls.contains($0.url) }
+        ioQueue.async {
+            for url in urls { try? FileManager.default.removeItem(at: url) }
+        }
+    }
 }
