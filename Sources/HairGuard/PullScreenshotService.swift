@@ -19,12 +19,19 @@ struct PullScreenshot: Identifiable {
 final class PullScreenshotService: ObservableObject {
     static let shared = PullScreenshotService()
 
+    /// Screenshots older than this are pruned automatically — both at
+    /// launch and periodically while the app keeps running, since this is
+    /// a menu bar app that can stay open for weeks without a restart.
+    private static let retentionInterval: TimeInterval = 14 * 24 * 60 * 60
+    private static let pruneCheckInterval: TimeInterval = 6 * 60 * 60
+
     @Published private(set) var screenshots: [PullScreenshot] = []
 
     private let directory: URL
     private let ioQueue = DispatchQueue(label: "hairguard.screenshot.io")
     private let ciContext = CIContext()
     private let filenameFormatter: DateFormatter
+    private var pruneTimer: Timer?
 
     init() {
         directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -36,6 +43,11 @@ final class PullScreenshotService: ObservableObject {
         filenameFormatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
 
         screenshots = Self.loadExisting(from: directory)
+        pruneExpired()
+
+        pruneTimer = Timer.scheduledTimer(withTimeInterval: Self.pruneCheckInterval, repeats: true) { [weak self] _ in
+            self?.pruneExpired()
+        }
     }
 
     private static func loadExisting(from directory: URL) -> [PullScreenshot] {
@@ -101,5 +113,14 @@ final class PullScreenshotService: ObservableObject {
         ioQueue.async {
             for url in urls { try? FileManager.default.removeItem(at: url) }
         }
+    }
+
+    /// Deletes screenshots older than `retentionInterval`, reusing the same
+    /// remove-from-list + async file-removal split as `delete(_:)`.
+    private func pruneExpired() {
+        let cutoff = Date().addingTimeInterval(-Self.retentionInterval)
+        let expired = screenshots.filter { $0.date < cutoff }
+        guard !expired.isEmpty else { return }
+        delete(expired)
     }
 }
