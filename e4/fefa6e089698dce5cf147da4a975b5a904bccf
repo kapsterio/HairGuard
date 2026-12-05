@@ -1,0 +1,17 @@
+Resources/Info.plist
+  h_cc56b4b1815946 23-24
+Sources/HairGuard/CameraController.swift
+  h_cc56b4b1815946 33-34,147-154,174,176-177,183-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e4fefa6e089698dce5cf147da4a975b5a904bccf",
+  "prompts": {},
+  "logical_commit_id": "e4fefa6e089698dce5cf147da4a975b5a904bccf",
+  "humans": {
+    "h_cc56b4b1815946": {
+      "author": "Zhang Heng <zhangheng.johnny@bigo.sg>"
+    }
+  }
+}
