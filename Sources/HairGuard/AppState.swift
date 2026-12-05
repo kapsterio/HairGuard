@@ -6,7 +6,7 @@ final class AppState: ObservableObject {
     @Published var currentState: GuardState = .idle
     @Published var cameraDenied = false
     @Published var sensitivity: Sensitivity = .medium {
-        didSet { camera.stateMachine.settings = DetectionSettings.preset(sensitivity) }
+        didSet { camera.updateSettings(DetectionSettings.preset(sensitivity)) }
     }
 
     let camera: CameraController
