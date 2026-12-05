@@ -5,7 +5,7 @@ import SwiftUI
 /// - Compact bottom control bar with:
 ///   - Left: segmented 3-icon switcher (实时画面 / 统计 / 截图)
 ///   - Center: circular Start / Pause monitoring button
-///   - Right: Settings icon popover (sensitivity)
+///   - Right: Settings icon popover (sensitivity & auto-save screenshots)
 struct MainWindowView: View {
     @EnvironmentObject var appState: AppState
 
@@ -178,7 +178,7 @@ struct MainWindowView: View {
         }
     }
 
-    /// Bottom-right settings icon button with sensitivity popover.
+    /// Bottom-right settings icon button with settings popover.
     private var settingsButton: some View {
         Button {
             showingSettings.toggle()
@@ -225,8 +225,25 @@ private struct SettingsPopoverView: View {
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
+
+            Divider()
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("自动保存截图")
+                        .font(.headline)
+                    Text("检测到抓头发时自动抓拍")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("", isOn: $appState.autoSaveScreenshots)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .controlSize(.small)
+            }
         }
         .padding(14)
-        .frame(width: 230)
+        .frame(width: 240)
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 
 final class AppState: ObservableObject {
     private static let sensitivityKey = "hairguard.sensitivity"
+    private static let autoSaveScreenshotsKey = "hairguard.autoSaveScreenshots"
 
     @Published var isMonitoring = false
     @Published var currentState: GuardState = .idle
@@ -11,6 +12,12 @@ final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(sensitivity.rawValue, forKey: Self.sensitivityKey)
             camera.updateSettings(DetectionSettings.preset(sensitivity))
+        }
+    }
+    @Published var autoSaveScreenshots: Bool {
+        didSet {
+            UserDefaults.standard.set(autoSaveScreenshots, forKey: Self.autoSaveScreenshotsKey)
+            camera.setAutoSaveScreenshots(autoSaveScreenshots)
         }
     }
 
@@ -24,8 +31,13 @@ final class AppState: ObservableObject {
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.sensitivityKey)
             .flatMap(Sensitivity.init(rawValue:)) ?? .medium
+        let savedAutoSave = UserDefaults.standard.object(forKey: Self.autoSaveScreenshotsKey) as? Bool ?? true
         sensitivity = saved
-        camera = CameraController(settings: DetectionSettings.preset(saved))
+        autoSaveScreenshots = savedAutoSave
+        camera = CameraController(
+            settings: DetectionSettings.preset(saved),
+            autoSaveScreenshots: savedAutoSave
+        )
 
         camera.stateMachine.onStateChange = { [weak self] state in
             DispatchQueue.main.async { self?.currentState = state }

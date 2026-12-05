@@ -44,12 +44,14 @@ final class CameraController: NSObject, ObservableObject {
     /// the app window wants a live preview.
     private var monitoringRequested = false
     private var previewRequested = false
+    private var autoSaveScreenshotsRequested: Bool
 
     private var lastAnalysisTime: CFTimeInterval = 0
     private var lastHandSeenTime: CFTimeInterval = 0
     /// Mirrored onto `processingQueue` so `captureOutput` can read preview
-    /// state without a data race.
+    /// and screenshot-capture state without a data race.
     private var isPreviewActiveOnProcessingQueue = false
+    private var autoSaveScreenshotsOnProcessingQueue: Bool
     /// 6 FPS while preview is visible or a hand was recently seen; drops to
     /// 2.5 FPS during background idle (no hand seen for `idleCooldownDuration`).
     private let activeAnalysisInterval: CFTimeInterval = 1.0 / 6.0
@@ -60,8 +62,10 @@ final class CameraController: NSObject, ObservableObject {
     private let previewCaptureFrameRate: Int32 = 30
     private let backgroundCaptureFrameRate: Int32 = 6
 
-    init(settings: DetectionSettings) {
+    init(settings: DetectionSettings, autoSaveScreenshots: Bool = true) {
         stateMachine = DetectionStateMachine(settings: settings)
+        autoSaveScreenshotsRequested = autoSaveScreenshots
+        autoSaveScreenshotsOnProcessingQueue = autoSaveScreenshots
         super.init()
 
         stateMachine.onPullAlert = {
@@ -77,6 +81,13 @@ final class CameraController: NSObject, ObservableObject {
     func updateSettings(_ settings: DetectionSettings) {
         processingQueue.async { [weak self] in
             self?.stateMachine.settings = settings
+        }
+    }
+
+    func setAutoSaveScreenshots(_ on: Bool) {
+        autoSaveScreenshotsRequested = on
+        processingQueue.async { [weak self] in
+            self?.autoSaveScreenshotsOnProcessingQueue = on
         }
     }
 
@@ -345,17 +356,20 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
         // Background mode: avoid waking the main thread or retaining the
         // camera pool's pixelBuffer unless preview is open or a pull
         // screenshot actually needs to be captured.
-        if didStartPulling, let geometry = result.geometry {
+        let shouldCaptureScreenshot = didStartPulling && autoSaveScreenshotsOnProcessingQueue
+        if shouldCaptureScreenshot, let geometry = result.geometry {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.monitoringRequested else { return }
                 if previewActive {
                     self.overlayState.lastGeometry = geometry
                 }
-                PullScreenshotService.shared.capture(
-                    pixelBuffer: pixelBuffer,
-                    geometry: geometry,
-                    state: newState
-                )
+                if self.autoSaveScreenshotsRequested {
+                    PullScreenshotService.shared.capture(
+                        pixelBuffer: pixelBuffer,
+                        geometry: geometry,
+                        state: newState
+                    )
+                }
             }
         } else if previewActive, let geometry = result.geometry {
             DispatchQueue.main.async { [weak self] in
