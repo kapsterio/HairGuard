@@ -51,27 +51,12 @@ struct OverlayCanvasView: View {
         return CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
     }
 
-    /// Traces a threshold ellipse whose left/right horizontal radius can
-    /// differ (mirroring `HeadGeometry.AsymmetricRadius`, used to widen the
-    /// far side and narrow the near side of a turned head). `angleSpan`
-    /// covers `0...2π` for a full loop or `0...π` for just the upper half
-    /// (closed off with a flat diameter edge), matching what each zone's
-    /// `isIn...Zone` check actually tests.
-    private static func thresholdEllipsePath(center: CGPoint, radius: AsymmetricRadius, angleSpan: Double, in fitted: CGRect) -> Path {
+    /// Outline of one of the head model's projected zone polygons.
+    private static func polygonPath(_ polygon: ConvexPolygon, in fitted: CGRect) -> Path {
         var path = Path()
-        let segments = 64
-        for i in 0...segments {
-            let t = angleSpan * Double(i) / Double(segments)
-            let cosT = CGFloat(cos(t))
-            let width = cosT >= 0 ? radius.rightWidth : radius.leftWidth
-            let visionPoint = CGPoint(x: center.x + cosT * width, y: center.y + CGFloat(sin(t)) * radius.height)
-            let screenPoint = mapPoint(visionPoint, in: fitted)
-            if i == 0 {
-                path.move(to: screenPoint)
-            } else {
-                path.addLine(to: screenPoint)
-            }
-        }
+        guard let first = polygon.points.first else { return path }
+        path.move(to: mapPoint(first, in: fitted))
+        for p in polygon.points.dropFirst() { path.addLine(to: mapPoint(p, in: fitted)) }
         path.closeSubpath()
         return path
     }
@@ -79,23 +64,27 @@ struct OverlayCanvasView: View {
     private static func drawOverlay(_ context: inout GraphicsContext, geometry: FrameGeometry, state: GuardState, approachWarningEnabled: Bool, in fitted: CGRect) {
         if let head = geometry.head {
             // The one shape that corresponds to something Vision actually
-            // detected: the face itself.
-            context.stroke(Path(mapRect(head.faceBoundingBox, in: fitted)), with: .color(.cyan), lineWidth: 2)
+            // detected: the face itself. Dashed when Vision lost the face this
+            // frame and the last known pose is being held instead.
+            let faceStyle = head.isEstimated ? StrokeStyle(lineWidth: 2, dash: [3, 3]) : StrokeStyle(lineWidth: 2)
+            context.stroke(Path(mapRect(head.faceBoundingBox, in: fitted)), with: .color(.cyan), style: faceStyle)
 
             // Everything below is a judgment threshold, not a detected
             // shape, so it's drawn thin/dashed to read as "zone", not "face".
-            // The approach/warning zone is a full circle (matches isInApproachZone
-            // having no upper-half restriction), unlike the hair zone below.
+            // The approach/warning zone is the whole projected head outline
+            // (matches isInApproachZone, which doesn't exclude the face).
             // Not drawn at all when the warning toggle is off, since there's
             // no zone actually being checked in that case.
             if approachWarningEnabled {
-                let approachPath = thresholdEllipsePath(center: head.center, radius: head.approachRadius, angleSpan: 2 * .pi, in: fitted)
-                context.stroke(approachPath, with: .color(.yellow), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                context.stroke(polygonPath(head.approach, in: fitted), with: .color(.yellow), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
             }
 
+            // Hair zone = projected upper head hemisphere, lightly filled and outlined.
             let hairColor: Color = state == .pulling ? .red : .orange
-            let hairPath = thresholdEllipsePath(center: head.center, radius: head.hairRadius, angleSpan: .pi, in: fitted)
-            context.stroke(hairPath, with: .color(hairColor), style: StrokeStyle(lineWidth: state == .pulling ? 2.5 : 1.5, dash: [6, 4]))
+            let hairStyle = StrokeStyle(lineWidth: state == .pulling ? 2.5 : 1.5, dash: [6, 4])
+            let hairPath = polygonPath(head.hair, in: fitted)
+            context.fill(hairPath, with: .color(hairColor.opacity(0.12)))
+            context.stroke(hairPath, with: .color(hairColor), style: hairStyle)
         }
 
         for hand in geometry.hands {
