@@ -15,10 +15,6 @@ final class CameraController: NSObject, ObservableObject {
     @Published var videoDimensions: CGSize?
 
     let stateMachine: DetectionStateMachine
-    /// Only ever read/written on the main thread (see `captureOutput`), so
-    /// no synchronization is needed despite the capture delegate running on
-    /// `processingQueue`.
-    var approachWarningEnabled = true
     /// Exposed so the view can attach an AVCaptureVideoPreviewLayer directly.
     /// Video display goes through that (GPU-composited, effectively free)
     /// rather than converting every frame to a CGImage ourselves.
@@ -51,10 +47,6 @@ final class CameraController: NSObject, ObservableObject {
         stateMachine = DetectionStateMachine(settings: settings)
         super.init()
 
-        stateMachine.onApproachAlert = {
-            AlertManager.shared.fireApproachAlert()
-            EventLogger.shared.log(type: "approach", duration: 0)
-        }
         stateMachine.onPullAlert = {
             AlertManager.shared.firePullAlert()
         }
@@ -216,15 +208,14 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.monitoringRequested else { return }
             self.lastGeometry = frame
-            let zone = classifyZone(frame, approachEnabled: self.approachWarningEnabled)
+            let zone = classifyZone(frame)
             let wasPulling = self.stateMachine.state == .pulling
             self.stateMachine.update(zone: zone)
             if !wasPulling, self.stateMachine.state == .pulling {
                 PullScreenshotService.shared.capture(
                     pixelBuffer: pixelBuffer,
                     geometry: frame,
-                    state: self.stateMachine.state,
-                    approachWarningEnabled: self.approachWarningEnabled
+                    state: self.stateMachine.state
                 )
             }
         }

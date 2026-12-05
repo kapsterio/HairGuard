@@ -8,9 +8,6 @@ final class AppState: ObservableObject {
     @Published var sensitivity: Sensitivity = .medium {
         didSet { camera.stateMachine.settings = DetectionSettings.preset(sensitivity) }
     }
-    @Published var approachWarningEnabled = true {
-        didSet { camera.approachWarningEnabled = approachWarningEnabled }
-    }
 
     let camera: CameraController
     private var cancellables = Set<AnyCancellable>()
@@ -54,7 +51,6 @@ final class AppState: ObservableObject {
         if !isMonitoring { return "eye.slash" }
         switch currentState {
         case .idle: return "eye"
-        case .approaching: return "exclamationmark.triangle"
         case .pulling: return "exclamationmark.octagon.fill"
         }
     }

@@ -21,6 +21,9 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 cp "Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 
+echo "==> Compiling CoreML hair segmentation model..."
+xcrun coremlcompiler compile "Resources/HairSegmenter.mlpackage" "$APP_BUNDLE/Contents/Resources"
+
 echo "==> Ad-hoc code signing..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 

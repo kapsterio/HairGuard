@@ -1,12 +1,11 @@
 import CoreGraphics
 import SwiftUI
 
-/// Draws detection markers (face box, threshold zones, hand skeleton) on
-/// top of the live preview. Kept as a separate, lightweight vector-only
-/// layer — it doesn't touch the video frame itself, so it costs almost
-/// nothing to redraw at the analysis rate.
+/// Draws detection markers (segmented hair mask + hand skeleton) on top of
+/// the live preview. Kept as a separate layer that doesn't touch the live
+/// preview layer itself.
 ///
-/// Vision reports normalized points with a bottom-left origin (y up);
+/// Vision reports normalized hand points with a bottom-left origin (y up);
 /// `videoDimensions` plus this view's own bounds are enough to compute the
 /// same aspect-fit rect `.resizeAspect` uses, so markers line up with the
 /// preview layer without needing anything from AVFoundation's preview-layer
@@ -15,14 +14,13 @@ struct OverlayCanvasView: View {
     let videoDimensions: CGSize?
     let geometry: FrameGeometry?
     let state: GuardState
-    let approachWarningEnabled: Bool
 
     var body: some View {
         Canvas { context, size in
             guard let geometry, let videoDimensions else { return }
             let bounds = CGRect(origin: .zero, size: size)
             let fitted = Self.aspectFitRect(imageSize: videoDimensions, in: bounds)
-            Self.drawOverlay(&context, geometry: geometry, state: state, approachWarningEnabled: approachWarningEnabled, in: fitted)
+            Self.drawOverlay(&context, geometry: geometry, state: state, in: fitted)
         }
         .allowsHitTesting(false)
     }
@@ -44,47 +42,10 @@ struct OverlayCanvasView: View {
         CGPoint(x: fitted.minX + point.x * fitted.width, y: fitted.minY + (1 - point.y) * fitted.height)
     }
 
-    private static func mapRect(_ rect: CGRect, in fitted: CGRect) -> CGRect {
-        // rect's top-left in Vision space is (minX, maxY) since y increases upward there.
-        let topLeft = mapPoint(CGPoint(x: rect.minX, y: rect.maxY), in: fitted)
-        let bottomRight = mapPoint(CGPoint(x: rect.maxX, y: rect.minY), in: fitted)
-        return CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
-    }
-
-    /// Outline of one of the head model's projected zone polygons.
-    private static func polygonPath(_ polygon: ConvexPolygon, in fitted: CGRect) -> Path {
-        var path = Path()
-        guard let first = polygon.points.first else { return path }
-        path.move(to: mapPoint(first, in: fitted))
-        for p in polygon.points.dropFirst() { path.addLine(to: mapPoint(p, in: fitted)) }
-        path.closeSubpath()
-        return path
-    }
-
-    private static func drawOverlay(_ context: inout GraphicsContext, geometry: FrameGeometry, state: GuardState, approachWarningEnabled: Bool, in fitted: CGRect) {
-        if let head = geometry.head {
-            // The one shape that corresponds to something Vision actually
-            // detected: the face itself. Dashed when Vision lost the face this
-            // frame and the last known pose is being held instead.
-            let faceStyle = head.isEstimated ? StrokeStyle(lineWidth: 2, dash: [3, 3]) : StrokeStyle(lineWidth: 2)
-            context.stroke(Path(mapRect(head.faceBoundingBox, in: fitted)), with: .color(.cyan), style: faceStyle)
-
-            // Everything below is a judgment threshold, not a detected
-            // shape, so it's drawn thin/dashed to read as "zone", not "face".
-            // The approach/warning zone is the whole projected head outline
-            // (matches isInApproachZone, which doesn't exclude the face).
-            // Not drawn at all when the warning toggle is off, since there's
-            // no zone actually being checked in that case.
-            if approachWarningEnabled {
-                context.stroke(polygonPath(head.approach, in: fitted), with: .color(.yellow), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
-            }
-
-            // Hair zone = projected upper head hemisphere, lightly filled and outlined.
-            let hairColor: Color = state == .pulling ? .red : .orange
-            let hairStyle = StrokeStyle(lineWidth: state == .pulling ? 2.5 : 1.5, dash: [6, 4])
-            let hairPath = polygonPath(head.hair, in: fitted)
-            context.fill(hairPath, with: .color(hairColor.opacity(0.12)))
-            context.stroke(hairPath, with: .color(hairColor), style: hairStyle)
+    private static func drawOverlay(_ context: inout GraphicsContext, geometry: FrameGeometry, state: GuardState, in fitted: CGRect) {
+        if let hairMask = geometry.hairMask,
+           let maskCG = hairMask.makeOverlayImage(isPulling: state == .pulling) {
+            context.draw(Image(decorative: maskCG, scale: 1), in: fitted)
         }
 
         for hand in geometry.hands {
@@ -98,7 +59,7 @@ struct OverlayCanvasView: View {
 
                 for (index, joint) in chain.enumerated() {
                     let isTip = index == chain.count - 1
-                    let color: Color = isTip ? tipColor(joint, head: geometry.head, approachWarningEnabled: approachWarningEnabled) : .green
+                    let color: Color = isTip ? tipColor(joint, hairMask: geometry.hairMask) : .green
                     addDot(&context, at: mapPoint(joint, in: fitted), radius: isTip ? 6 : 3, color: color)
                 }
             }
@@ -106,13 +67,12 @@ struct OverlayCanvasView: View {
         }
     }
 
-    /// Fingertip color reflects which threshold zone that specific point is
-    /// currently in, so it's visible at a glance which finger triggered an alert.
-    private static func tipColor(_ point: CGPoint, head: HeadGeometry?, approachWarningEnabled: Bool) -> Color {
-        guard let head else { return .green }
-        if head.isInHairZone(point) { return .red }
-        if approachWarningEnabled && head.isInApproachZone(point) { return .yellow }
-        return .green
+    /// Fingertip color reflects whether that finger is currently touching the
+    /// segmented hair region, so it's visible at a glance which finger
+    /// triggered an alert.
+    private static func tipColor(_ point: CGPoint, hairMask: HairMask?) -> Color {
+        guard let hairMask else { return .green }
+        return hairMask.isInHairZone(point) ? .red : .green
     }
 
     private static func addDot(_ context: inout GraphicsContext, at point: CGPoint, radius: CGFloat, color: Color) {
