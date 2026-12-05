@@ -5,19 +5,37 @@ import SwiftUI
 /// Browses saved pull screenshots grouped by day (newest day/item first),
 /// with a live-updating list via `PullScreenshotService`'s `@Published`
 /// array. Clicking a thumbnail opens the full image in the system's default
-/// viewer (Preview); a "选择" mode in the window toolbar supports
+/// viewer (Preview); a "选择" mode or dragging a marquee box supports
 /// multi-selecting thumbnails for batch deletion, alongside per-item delete
 /// via hover button / context menu.
 struct ScreenshotsView: View {
+    @EnvironmentObject private var appState: AppState
     @ObservedObject private var store = PullScreenshotService.shared
     @State private var isSelecting = false
     @State private var selectedURLs: Set<URL> = []
     @State private var pendingDeletion: PendingDeletion?
+    @State private var thumbnailFrames: [URL: CGRect] = [:]
+    @State private var marqueeRect: CGRect?
+    @State private var dragSession: MarqueeDragSession?
+
+    private static let gridCoordinateSpace = "screenshotsGrid"
 
     private struct PendingDeletion: Identifiable {
         let id = UUID()
         let items: [PullScreenshot]
         let message: String
+    }
+
+    private struct MarqueeDragSession {
+        enum Mode {
+            case replace
+            case add
+            case toggle
+        }
+
+        let wasSelecting: Bool
+        let initialSelection: Set<URL>
+        let mode: Mode
     }
 
     private var calendar: Calendar { Calendar.current }
@@ -36,15 +54,48 @@ struct ScreenshotsView: View {
                 ContentUnavailableView(
                     "暂无截图",
                     systemImage: "photo.on.rectangle.angled",
-                    description: Text("检测到抓头发时会自动保存")
+                    description: Text(
+                        appState.autoSaveScreenshots
+                            ? "检测到抓头发时会自动保存"
+                            : "已关闭自动保存截图，可在设置中开启"
+                    )
                 )
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        actionBar
-                        content
+                VStack(spacing: 0) {
+                    actionBar
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                    Divider().opacity(0.5)
+                    GeometryReader { viewport in
+                        ScrollView {
+                            content
+                                .padding(20)
+                                .frame(
+                                    minWidth: viewport.size.width,
+                                    minHeight: viewport.size.height,
+                                    alignment: .topLeading
+                                )
+                                .contentShape(Rectangle())
+                                .overlay(alignment: .topLeading) {
+                                    if let rect = marqueeRect {
+                                        Rectangle()
+                                            .fill(Color.accentColor.opacity(0.18))
+                                            .overlay(
+                                                Rectangle()
+                                                    .strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 1)
+                                            )
+                                            .frame(width: rect.width, height: rect.height)
+                                            .offset(x: rect.minX, y: rect.minY)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                                .coordinateSpace(name: Self.gridCoordinateSpace)
+                                .onPreferenceChange(ThumbnailFramesPreferenceKey.self) { frames in
+                                    thumbnailFrames = frames
+                                }
+                                .highPriorityGesture(marqueeGesture)
+                        }
                     }
-                    .padding(20)
                 }
             }
         }
@@ -62,6 +113,69 @@ struct ScreenshotsView: View {
             }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    private var marqueeGesture: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.gridCoordinateSpace))
+            .onChanged { value in
+                let session: MarqueeDragSession
+                if let existing = dragSession {
+                    session = existing
+                } else {
+                    let modifiers = NSEvent.modifierFlags
+                    let mode: MarqueeDragSession.Mode
+                    if modifiers.contains(.command) {
+                        mode = .toggle
+                    } else if modifiers.contains(.shift) {
+                        mode = .add
+                    } else {
+                        mode = .replace
+                    }
+                    let created = MarqueeDragSession(
+                        wasSelecting: isSelecting,
+                        initialSelection: isSelecting ? selectedURLs : [],
+                        mode: mode
+                    )
+                    dragSession = created
+                    session = created
+                    if !isSelecting {
+                        isSelecting = true
+                    }
+                }
+
+                let rect = CGRect(
+                    x: min(value.startLocation.x, value.location.x),
+                    y: min(value.startLocation.y, value.location.y),
+                    width: abs(value.location.x - value.startLocation.x),
+                    height: abs(value.location.y - value.startLocation.y)
+                )
+                marqueeRect = rect
+
+                let hitURLs = Set(
+                    thumbnailFrames.compactMap { url, frame in
+                        frame.intersects(rect) ? url : nil
+                    }
+                )
+                let updated: Set<URL>
+                switch session.mode {
+                case .replace:
+                    updated = hitURLs
+                case .add:
+                    updated = session.initialSelection.union(hitURLs)
+                case .toggle:
+                    updated = session.initialSelection.symmetricDifference(hitURLs)
+                }
+                if updated != selectedURLs {
+                    selectedURLs = updated
+                }
+            }
+            .onEnded { _ in
+                if let session = dragSession, !session.wasSelecting, selectedURLs.isEmpty {
+                    isSelecting = false
+                }
+                marqueeRect = nil
+                dragSession = nil
+            }
     }
 
     private var actionBar: some View {
@@ -124,6 +238,14 @@ struct ScreenshotsView: View {
                                     pendingDeletion = PendingDeletion(
                                         items: [item],
                                         message: "确定删除这张截图吗？此操作无法撤销。"
+                                    )
+                                }
+                            )
+                            .background(
+                                GeometryReader { proxy in
+                                    Color.clear.preference(
+                                        key: ThumbnailFramesPreferenceKey.self,
+                                        value: [item.url: proxy.frame(in: .named(Self.gridCoordinateSpace))]
                                     )
                                 }
                             )
@@ -289,5 +411,13 @@ private final class ThumbnailCache {
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
+private struct ThumbnailFramesPreferenceKey: PreferenceKey {
+    static var defaultValue: [URL: CGRect] = [:]
+
+    static func reduce(value: inout [URL: CGRect], nextValue: () -> [URL: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }

@@ -23,6 +23,8 @@ struct MenuBarContentView: View {
                 }
             }
 
+            Toggle("自动保存截图", isOn: $appState.autoSaveScreenshots)
+
             Button("打开窗口") {
                 NSApp.setActivationPolicy(.regular)
                 openWindow(id: "main")
