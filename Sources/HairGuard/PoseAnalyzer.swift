@@ -24,10 +24,42 @@ struct HairMask {
     /// isolated 1-2 px segmentation specks.
     static let minNeighborhoodHits: Int = 4
 
-    /// Returns true if `point` (in Vision normalized coordinates: origin
-    /// bottom-left, y up) is touching or surrounded by segmented hair.
-    func isInHairZone(_ point: CGPoint) -> Bool {
-        guard width > 0, height > 0, values.count == width * height else { return false }
+    private static let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+
+    private static let idleLUT: [UInt32] = makeOverlayLUT(isPulling: false)
+    private static let pullingLUT: [UInt32] = makeOverlayLUT(isPulling: true)
+
+    private static func makeOverlayLUT(isPulling: Bool) -> [UInt32] {
+        let maxAlpha: Int = isPulling ? 150 : 120
+        // Premultiplied RGBA: orange (255, 130, 0) when idle, red (255, 45, 45) when pulling.
+        let rScale = 255
+        let gScale = isPulling ? 45 : 130
+        let bScale = isPulling ? 45 : 0
+
+        var table = [UInt32](repeating: 0, count: 256)
+        for v in Int(pixelThreshold)...255 {
+            let a = UInt32((v * maxAlpha) / 255)
+            let aInt = Int(a)
+            let r = UInt32((rScale * aInt) / 255)
+            let g = UInt32((gScale * aInt) / 255)
+            let b = UInt32((bScale * aInt) / 255)
+            // Little-endian byte layout [R, G, B, A] matching premultipliedLast.
+            table[v] = r | (g << 8) | (b << 16) | (a << 24)
+        }
+        return table
+    }
+
+    /// Shared neighborhood check operating directly on a raw grayscale buffer,
+    /// allowing background mode to test fingertips against a `CVPixelBuffer`
+    /// without allocating or copying a 64 KB `HairMask`.
+    static func isPointInHairZone(
+        _ point: CGPoint,
+        width: Int,
+        height: Int,
+        bytesPerRow: Int,
+        baseAddress: UnsafePointer<UInt8>
+    ) -> Bool {
+        guard width > 0, height > 0 else { return false }
         let cx = Int(point.x * CGFloat(width))
         let cy = Int((1.0 - point.y) * CGFloat(height))
         let r = Self.hitRadius
@@ -42,11 +74,11 @@ struct HairMask {
         var y = minY
         while y <= maxY {
             let dy = y - cy
-            let rowOffset = y * width
+            let rowPtr = baseAddress.advanced(by: y * bytesPerRow)
             var x = minX
             while x <= maxX {
                 let dx = x - cx
-                if dx * dx + dy * dy <= r2 && values[rowOffset + x] >= Self.pixelThreshold {
+                if dx * dx + dy * dy <= r2 && rowPtr[x] >= Self.pixelThreshold {
                     hits += 1
                     if hits >= Self.minNeighborhoodHits { return true }
                 }
@@ -57,40 +89,45 @@ struct HairMask {
         return false
     }
 
+    /// Returns true if `point` (in Vision normalized coordinates: origin
+    /// bottom-left, y up) is touching or surrounded by segmented hair.
+    func isInHairZone(_ point: CGPoint) -> Bool {
+        guard width > 0, height > 0, values.count == width * height else { return false }
+        return values.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return false }
+            return Self.isPointInHairZone(point, width: width, height: height, bytesPerRow: width, baseAddress: base)
+        }
+    }
+
     /// Renders a semi-transparent RGBA `CGImage` for `OverlayCanvasView`
     /// (called lazily only when the preview window is open or a screenshot is
-    /// captured).
+    /// captured). Uses a precomputed 256-entry LUT and writes directly into
+    /// `NSMutableData` to avoid per-pixel divisions and a second 256 KB copy.
     func makeOverlayImage(isPulling: Bool) -> CGImage? {
         guard width > 0, height > 0, values.count == width * height else { return nil }
         let count = width * height
-        var rgba = [UInt8](repeating: 0, count: count * 4)
-        let maxAlpha: Int = isPulling ? 150 : 120
-        // Premultiplied RGBA: orange (255, 130, 0) when idle, red (255, 45, 45) when pulling.
-        let rScale = 255
-        let gScale = isPulling ? 45 : 130
-        let bScale = isPulling ? 45 : 0
+        guard let mutableData = NSMutableData(length: count * 4) else { return nil }
+        let dst = mutableData.mutableBytes.assumingMemoryBound(to: UInt32.self)
+        let lut = isPulling ? Self.pullingLUT : Self.idleLUT
 
-        for i in 0..<count {
-            let v = values[i]
-            guard v >= Self.pixelThreshold else { continue }
-            let a = UInt8((Int(v) * maxAlpha) / 255)
-            let aInt = Int(a)
-            let idx = i * 4
-            rgba[idx] = UInt8((rScale * aInt) / 255)
-            rgba[idx + 1] = UInt8((gScale * aInt) / 255)
-            rgba[idx + 2] = UInt8((bScale * aInt) / 255)
-            rgba[idx + 3] = a
+        values.withUnsafeBufferPointer { srcBuf in
+            guard let src = srcBuf.baseAddress else { return }
+            lut.withUnsafeBufferPointer { lutBuf in
+                guard let lutBase = lutBuf.baseAddress else { return }
+                for i in 0..<count {
+                    dst[i] = lutBase[Int(src[i])]
+                }
+            }
         }
 
-        let data = Data(rgba)
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        guard let provider = CGDataProvider(data: mutableData as CFData) else { return nil }
         return CGImage(
             width: width,
             height: height,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: Self.rgbColorSpace,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider,
             decode: nil,
@@ -119,6 +156,15 @@ struct HandSample {
 struct FrameGeometry {
     let hairMask: HairMask?
     let hands: [HandSample]
+}
+
+struct AnalysisResult {
+    let zone: HandZone
+    let hasHands: Bool
+    /// Populated when live preview is active or when `zone == .hair` (so a
+    /// newly confirmed pull can save an annotated screenshot without copying
+    /// the 64 KB mask on every non-hair background frame).
+    let geometry: FrameGeometry?
 }
 
 /// Zone a hand can occupy relative to the segmented hair region.
@@ -163,7 +209,9 @@ final class PoseAnalyzer {
             return nil
         }
         let config = MLModelConfiguration()
-        config.computeUnits = .all
+        // Prefer ANE + CPU over .all so small 256x256 segmentation doesn't
+        // wake GPU shaders on Apple Silicon.
+        config.computeUnits = .cpuAndNeuralEngine
         guard let mlModel = try? MLModel(contentsOf: modelURL, configuration: config),
               let vnModel = try? VNCoreMLModel(for: mlModel) else {
             NSLog("HairGuard: Failed to load HairSegmenter CoreML model from %@", modelURL.path)
@@ -198,7 +246,7 @@ final class PoseAnalyzer {
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
         alwaysSegmentHair: Bool = true
-    ) -> FrameGeometry {
+    ) -> AnalysisResult {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
 
         if alwaysSegmentHair {
@@ -207,11 +255,12 @@ final class PoseAnalyzer {
             do {
                 try handler.perform(requests)
             } catch {
-                return FrameGeometry(hairMask: nil, hands: [])
+                return AnalysisResult(zone: .none, hasHands: false, geometry: FrameGeometry(hairMask: nil, hands: []))
             }
             let hairMask = Self.extractHairMask(from: hairRequest?.results)
             let hands = Self.extractHands(from: handRequest.results)
-            return FrameGeometry(hairMask: hairMask, hands: hands)
+            let geometry = FrameGeometry(hairMask: hairMask, hands: hands)
+            return AnalysisResult(zone: classifyZone(geometry), hasHands: !hands.isEmpty, geometry: geometry)
         }
 
         // Background mode (Hand-First): skip CoreML hair segmentation when no
@@ -219,28 +268,64 @@ final class PoseAnalyzer {
         do {
             try handler.perform([handRequest])
         } catch {
-            return FrameGeometry(hairMask: nil, hands: [])
+            return AnalysisResult(zone: .none, hasHands: false, geometry: nil)
         }
 
         let hands = Self.extractHands(from: handRequest.results)
         guard !hands.isEmpty else {
-            return FrameGeometry(hairMask: nil, hands: [])
+            return AnalysisResult(zone: .none, hasHands: false, geometry: nil)
         }
 
-        var hairMask: HairMask?
-        if let hairRequest {
-            do {
-                try handler.perform([hairRequest])
-                hairMask = Self.extractHairMask(from: hairRequest.results)
-            } catch {
-                hairMask = nil
-            }
+        guard let hairRequest else {
+            return AnalysisResult(zone: .none, hasHands: true, geometry: nil)
         }
-        return FrameGeometry(hairMask: hairMask, hands: hands)
+        do {
+            try handler.perform([hairRequest])
+        } catch {
+            return AnalysisResult(zone: .none, hasHands: true, geometry: nil)
+        }
+
+        // Sample directly from the locked CVPixelBuffer (~50 bytes/fingertip)
+        // and only copy the full 64 KB HairMask if a fingertip is actually in
+        // hair (needed when a pull episode triggers a screenshot).
+        guard Self.isAnyFingertipInHair(hands, results: hairRequest.results) else {
+            return AnalysisResult(zone: .none, hasHands: true, geometry: nil)
+        }
+
+        let hairMask = Self.extractHairMask(from: hairRequest.results)
+        return AnalysisResult(
+            zone: .hair,
+            hasHands: true,
+            geometry: FrameGeometry(hairMask: hairMask, hands: hands)
+        )
     }
 
     func reset() {
         // Segmentation is stateless per frame; nothing to clear.
+    }
+
+    private static func isAnyFingertipInHair(_ hands: [HandSample], results: [Any]?) -> Bool {
+        guard let observation = results?.first as? VNPixelBufferObservation else { return false }
+        let buffer = observation.pixelBuffer
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        guard width > 0, height > 0 else { return false }
+
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+
+        guard let baseAddress = CVPixelBufferGetBaseAddress(buffer) else { return false }
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let src = baseAddress.assumingMemoryBound(to: UInt8.self)
+
+        for hand in hands {
+            for tip in hand.fingertips {
+                if HairMask.isPointInHairZone(tip, width: width, height: height, bytesPerRow: bytesPerRow, baseAddress: src) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private static func extractHairMask(from results: [Any]?) -> HairMask? {
