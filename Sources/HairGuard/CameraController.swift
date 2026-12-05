@@ -55,7 +55,10 @@ final class CameraController: NSObject, ObservableObject {
     private let activeAnalysisInterval: CFTimeInterval = 1.0 / 6.0
     private let idleAnalysisInterval: CFTimeInterval = 1.0 / 2.5
     private let idleCooldownDuration: CFTimeInterval = 2.0
-    private let captureFrameRate: Int32 = 6
+    /// Keep preview buttery smooth (30 FPS) while visible, and drop the
+    /// hardware sensor rate to 6 FPS when monitoring runs in the background.
+    private let previewCaptureFrameRate: Int32 = 30
+    private let backgroundCaptureFrameRate: Int32 = 6
 
     init(settings: DetectionSettings) {
         stateMachine = DetectionStateMachine(settings: settings)
@@ -104,8 +107,14 @@ final class CameraController: NSObject, ObservableObject {
         if !on {
             overlayState.lastGeometry = nil
         }
+        let shouldAdjustFrameRate = monitoringRequested || previewRequested
         processingQueue.async { [weak self] in
-            self?.isPreviewActiveOnProcessingQueue = on
+            guard let self else { return }
+            self.isPreviewActiveOnProcessingQueue = on
+            if shouldAdjustFrameRate, self.session.isRunning, let device = self.captureDevice {
+                let targetFPS = on ? self.previewCaptureFrameRate : self.backgroundCaptureFrameRate
+                self.setCaptureFrameRate(of: device, fps: targetFPS)
+            }
         }
         updateSessionState()
     }
@@ -115,12 +124,22 @@ final class CameraController: NSObject, ObservableObject {
         if shouldRun && !isSessionRunning {
             requestAccessAndStart()
         } else if !shouldRun && isSessionRunning {
-            processingQueue.async { [session] in session.stopRunning() }
             isSessionRunning = false
+            processingQueue.async { [weak self] in
+                guard let self else { return }
+                if self.session.isRunning {
+                    self.session.stopRunning()
+                }
+            }
         }
     }
 
     private func requestAccessAndStart() {
+        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+            startConfiguredSession()
+            return
+        }
+
         AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -128,11 +147,24 @@ final class CameraController: NSObject, ObservableObject {
                     self.authorizationDenied = true
                     return
                 }
-                self.authorizationDenied = false
-                guard self.monitoringRequested || self.previewRequested else { return }
-                self.configureSessionIfNeeded()
-                self.processingQueue.async { self.session.startRunning() }
-                self.isSessionRunning = true
+                self.startConfiguredSession()
+            }
+        }
+    }
+
+    private func startConfiguredSession() {
+        authorizationDenied = false
+        guard monitoringRequested || previewRequested else { return }
+        configureSessionIfNeeded()
+        isSessionRunning = true
+        let targetFPS = previewRequested ? previewCaptureFrameRate : backgroundCaptureFrameRate
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+            if let device = self.captureDevice {
+                self.setCaptureFrameRate(of: device, fps: targetFPS)
             }
         }
     }
@@ -172,7 +204,8 @@ final class CameraController: NSObject, ObservableObject {
             let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             overlayState.videoDimensions = CGSize(width: CGFloat(dims.width), height: CGFloat(dims.height))
             configureVideoOutputPixelFormat(for: device)
-            limitCaptureFrameRate(of: device)
+            let targetFPS = previewRequested ? previewCaptureFrameRate : backgroundCaptureFrameRate
+            setCaptureFrameRate(of: device, fps: targetFPS)
         } else {
             videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         }
@@ -216,7 +249,10 @@ final class CameraController: NSObject, ObservableObject {
             // Re-apply hardware frame duration cap after adding the output,
             // since commitConfiguration under a sessionPreset can reset it.
             if let device = self.captureDevice {
-                self.limitCaptureFrameRate(of: device)
+                let targetFPS = self.isPreviewActiveOnProcessingQueue
+                    ? self.previewCaptureFrameRate
+                    : self.backgroundCaptureFrameRate
+                self.setCaptureFrameRate(of: device, fps: targetFPS)
             }
         }
     }
@@ -238,23 +274,35 @@ final class CameraController: NSObject, ObservableObject {
         return discovery.devices.first ?? AVCaptureDevice.default(for: .video)
     }
 
-    /// Caps the camera's own capture rate to roughly what Vision actually
-    /// consumes, so the sensor/ISP isn't doing full-rate work for frames
-    /// we're going to throttle away in `captureOutput` anyway.
+    /// Sets the camera's hardware capture rate — 30 FPS while live preview is
+    /// visible so the video feed stays smooth, and 6 FPS during background
+    /// monitoring so the sensor/ISP isn't doing full-rate work for frames
+    /// throttled away in `captureOutput`.
     ///
     /// `activeVideoMinFrameDuration`/`activeVideoMaxFrameDuration` throw an
     /// uncatchable Objective-C exception (not a Swift `Error`) if set outside
     /// the current `activeFormat`'s supported range, which varies by camera —
-    /// so the target duration is clamped into that range before assigning,
-    /// rather than assuming every device accepts the exact target rate.
-    private func limitCaptureFrameRate(of device: AVCaptureDevice) {
-        guard let range = device.activeFormat.videoSupportedFrameRateRanges.max(by: {
-            $0.maxFrameDuration < $1.maxFrameDuration
-        }) else { return }
+    /// so the target duration is clamped into a supported range before
+    /// assigning.
+    private func setCaptureFrameRate(of device: AVCaptureDevice, fps: Int32) {
+        let ranges = device.activeFormat.videoSupportedFrameRateRanges
+        guard !ranges.isEmpty else { return }
 
-        var duration = CMTime(value: 1, timescale: captureFrameRate)
-        if duration < range.minFrameDuration { duration = range.minFrameDuration }
-        if duration > range.maxFrameDuration { duration = range.maxFrameDuration }
+        let targetDuration = CMTime(value: 1, timescale: fps)
+        let chosenRange: AVFrameRateRange
+        if let containing = ranges.first(where: {
+            $0.minFrameDuration <= targetDuration && targetDuration <= $0.maxFrameDuration
+        }) {
+            chosenRange = containing
+        } else if fps >= 20 {
+            chosenRange = ranges.min(by: { $0.minFrameDuration < $1.minFrameDuration }) ?? ranges[0]
+        } else {
+            chosenRange = ranges.max(by: { $0.maxFrameDuration < $1.maxFrameDuration }) ?? ranges[0]
+        }
+
+        var duration = targetDuration
+        if duration < chosenRange.minFrameDuration { duration = chosenRange.minFrameDuration }
+        if duration > chosenRange.maxFrameDuration { duration = chosenRange.maxFrameDuration }
 
         do {
             try device.lockForConfiguration()

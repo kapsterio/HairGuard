@@ -16,6 +16,10 @@ struct CameraPreviewLayerView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: PreviewLayerHostingView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: PreviewLayerHostingView, coordinator: ()) {
+        nsView.previewLayer.session = nil
+    }
 }
 
 final class PreviewLayerHostingView: NSView {
