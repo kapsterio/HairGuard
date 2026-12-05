@@ -30,8 +30,8 @@ final class CameraController: NSObject, ObservableObject {
     /// Only attached to the session while monitoring is on (see
     /// `attachVisionOutput`/`detachVisionOutput`). Simply ignoring frames in
     /// the delegate wasn't enough to save CPU: as long as this output is
-    /// attached, AVFoundation still has to format-convert every delivered
-    /// frame to BGRA for it, whether or not we do anything with the result.
+    /// attached, AVFoundation has to deliver every captured frame through the
+    /// output pipeline, whether or not we do anything with the result.
     /// The preview layer pulls frames straight from the session and never
     /// needs this output at all.
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -144,13 +144,19 @@ final class CameraController: NSObject, ObservableObject {
         let device = makeCaptureDevice()
 
         session.beginConfiguration()
-        session.sessionPreset = .medium
+        // Prefer native 640x480 over `.medium` (480x360) so cameras whose
+        // smallest native format is 640x480 (e.g. built-in FaceTime HD Camera)
+        // don't have to hardware-scale every frame inside CMIOBaseUnits.
+        if session.canSetSessionPreset(.vga640x480) {
+            session.sessionPreset = .vga640x480
+        } else {
+            session.sessionPreset = .medium
+        }
 
         if let device, let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) {
             session.addInput(input)
         }
 
-        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: processingQueue)
         // Not added here: attached on demand only while monitoring is on.
@@ -165,12 +171,38 @@ final class CameraController: NSObject, ObservableObject {
             captureDevice = device
             let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             overlayState.videoDimensions = CGSize(width: CGFloat(dims.width), height: CGFloat(dims.height))
+            configureVideoOutputPixelFormat(for: device)
             limitCaptureFrameRate(of: device)
+        } else {
+            videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         }
 
         if monitoringRequested {
             attachVisionOutput()
         }
+    }
+
+    /// Uncompressed pixel formats that both Vision (`VNImageRequestHandler`) and
+    /// CoreImage (`PullScreenshotService`) accept directly without an extra
+    /// YUV->BGRA pass inside CMIOBaseUnits.
+    private static let supportedNativePixelFormats: Set<OSType> = [
+        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, // '420v' (FaceTime HD Camera)
+        kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,  // '420f'
+        kCVPixelFormatType_422YpCbCr8,                   // '2vuy' (common UVC webcams)
+        kCVPixelFormatType_422YpCbCr8_yuvs,              // 'yuvs' (common UVC webcams)
+        kCVPixelFormatType_32BGRA,                       // 'BGRA'
+    ]
+
+    /// Requests the camera's native uncompressed pixel format (e.g. `420v` / NV12)
+    /// when supported, avoiding per-frame YUV->BGRA conversion in CMIOBaseUnits
+    /// at the full hardware capture rate. Falls back to `420v` for compressed
+    /// UVC streams (e.g. MJPEG) so `CMSampleBufferGetImageBuffer` stays valid.
+    private func configureVideoOutputPixelFormat(for device: AVCaptureDevice) {
+        let nativeSubType = CMFormatDescriptionGetMediaSubType(device.activeFormat.formatDescription)
+        let chosen = Self.supportedNativePixelFormats.contains(nativeSubType)
+            ? nativeSubType
+            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: chosen]
     }
 
     private func attachVisionOutput() {
