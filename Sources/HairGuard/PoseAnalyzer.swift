@@ -194,18 +194,48 @@ final class PoseAnalyzer {
         return nil
     }
 
-    func analyze(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> FrameGeometry {
+    func analyze(
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        alwaysSegmentHair: Bool = true
+    ) -> FrameGeometry {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
-        var requests: [VNRequest] = [handRequest]
-        if let hairRequest { requests.insert(hairRequest, at: 0) }
+
+        if alwaysSegmentHair {
+            var requests: [VNRequest] = [handRequest]
+            if let hairRequest { requests.insert(hairRequest, at: 0) }
+            do {
+                try handler.perform(requests)
+            } catch {
+                return FrameGeometry(hairMask: nil, hands: [])
+            }
+            let hairMask = Self.extractHairMask(from: hairRequest?.results)
+            let hands = Self.extractHands(from: handRequest.results)
+            return FrameGeometry(hairMask: hairMask, hands: hands)
+        }
+
+        // Background mode (Hand-First): skip CoreML hair segmentation when no
+        // hand is present in the frame.
         do {
-            try handler.perform(requests)
+            try handler.perform([handRequest])
         } catch {
             return FrameGeometry(hairMask: nil, hands: [])
         }
 
-        let hairMask = Self.extractHairMask(from: hairRequest?.results)
         let hands = Self.extractHands(from: handRequest.results)
+        guard !hands.isEmpty else {
+            return FrameGeometry(hairMask: nil, hands: [])
+        }
+
+        var hairMask: HairMask?
+        if let hairRequest {
+            do {
+                try handler.perform([hairRequest])
+                hairMask = Self.extractHairMask(from: hairRequest.results)
+            } catch {
+                hairMask = nil
+            }
+        }
         return FrameGeometry(hairMask: hairMask, hands: hands)
     }
 

@@ -22,8 +22,10 @@ final class CameraController: NSObject, ObservableObject {
 
     private let session = AVCaptureSession()
     /// Only attached to the session while monitoring is on (see
-    /// `attachVisionOutput`/`detachVisionOutput`). Detaching avoids waking
-    /// `processingQueue` and delivering sample buffers when monitoring is off.
+    /// `attachVisionOutput`/`detachVisionOutput`). Simply ignoring frames in
+    /// the delegate wasn't enough to save CPU: as long as this output is
+    /// attached, AVFoundation still has to format-convert every delivered
+    /// frame to BGRA for it, whether or not we do anything with the result.
     /// The preview layer pulls frames straight from the session and never
     /// needs this output at all.
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -38,7 +40,15 @@ final class CameraController: NSObject, ObservableObject {
     private var previewRequested = false
 
     private var lastAnalysisTime: CFTimeInterval = 0
-    private let minAnalysisInterval: CFTimeInterval = 1.0 / 6.0
+    private var lastHandSeenTime: CFTimeInterval = 0
+    /// Mirrored onto `processingQueue` so `captureOutput` can read preview
+    /// state without a data race.
+    private var isPreviewActiveOnProcessingQueue = false
+    /// 6 FPS while preview is visible or a hand was recently seen; drops to
+    /// 2.5 FPS during background idle (no hand seen for `idleCooldownDuration`).
+    private let activeAnalysisInterval: CFTimeInterval = 1.0 / 6.0
+    private let idleAnalysisInterval: CFTimeInterval = 1.0 / 2.5
+    private let idleCooldownDuration: CFTimeInterval = 2.0
     private let captureFrameRate: Int32 = 6
 
     init(settings: DetectionSettings) {
@@ -62,7 +72,12 @@ final class CameraController: NSObject, ObservableObject {
             attachVisionOutput()
         } else {
             detachVisionOutput()
-            processingQueue.async { [analyzer] in analyzer.reset() }
+            processingQueue.async { [weak self] in
+                guard let self else { return }
+                self.analyzer.reset()
+                self.lastAnalysisTime = 0
+                self.lastHandSeenTime = 0
+            }
             stateMachine.reset()
             lastGeometry = nil
         }
@@ -72,6 +87,9 @@ final class CameraController: NSObject, ObservableObject {
     /// Turns the raw camera preview on/off, independent of monitoring.
     func setPreviewActive(_ on: Bool) {
         previewRequested = on
+        processingQueue.async { [weak self] in
+            self?.isPreviewActiveOnProcessingQueue = on
+        }
         updateSessionState()
     }
 
@@ -115,10 +133,7 @@ final class CameraController: NSObject, ObservableObject {
             session.addInput(input)
         }
 
-        // Leave videoSettings as nil so AVFoundation delivers the camera's
-        // native format (typically YUV 420v/420f) with zero per-frame color
-        // conversion — Vision and CoreImage both consume YUV natively.
-        videoOutput.videoSettings = nil
+        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: processingQueue)
         // Not added here: attached on demand only while monitoring is on.
@@ -178,7 +193,9 @@ final class CameraController: NSObject, ObservableObject {
     /// so the target duration is clamped into that range before assigning,
     /// rather than assuming every device accepts the exact target rate.
     private func limitCaptureFrameRate(of device: AVCaptureDevice) {
-        guard let range = device.activeFormat.videoSupportedFrameRateRanges.first else { return }
+        guard let range = device.activeFormat.videoSupportedFrameRateRanges.max(by: {
+            $0.maxFrameDuration < $1.maxFrameDuration
+        }) else { return }
 
         var duration = CMTime(value: 1, timescale: captureFrameRate)
         if duration < range.minFrameDuration { duration = range.minFrameDuration }
@@ -200,11 +217,21 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
         guard monitoringRequested else { return }
 
         let now = CACurrentMediaTime()
-        guard now - lastAnalysisTime >= minAnalysisInterval else { return }
+        let previewActive = isPreviewActiveOnProcessingQueue
+        let isRecentlyActive = previewActive || (now - lastHandSeenTime < idleCooldownDuration)
+        let targetInterval = isRecentlyActive ? activeAnalysisInterval : idleAnalysisInterval
+        guard now - lastAnalysisTime >= targetInterval else { return }
         lastAnalysisTime = now
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let frame = analyzer.analyze(pixelBuffer: pixelBuffer, orientation: .up)
+        let frame = analyzer.analyze(
+            pixelBuffer: pixelBuffer,
+            orientation: .up,
+            alwaysSegmentHair: previewActive
+        )
+        if !frame.hands.isEmpty {
+            lastHandSeenTime = now
+        }
 
         DispatchQueue.main.async { [weak self] in
             guard let self, self.monitoringRequested else { return }
