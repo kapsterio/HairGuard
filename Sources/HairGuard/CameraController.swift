@@ -4,15 +4,20 @@ import CoreMedia
 import QuartzCore
 import Vision
 
-final class CameraController: NSObject, ObservableObject {
-    @Published var authorizationDenied = false
-    /// Latest per-frame detection geometry, published only while monitoring
-    /// is on. Drives the overlay markers in the app window.
+/// Isolated observable state for the live preview overlay so per-frame
+/// geometry updates only invalidate `OverlayCanvasView` instead of
+/// re-evaluating all of `CameraView`.
+final class CameraOverlayState: ObservableObject {
     @Published var lastGeometry: FrameGeometry?
     /// Pixel dimensions of the active capture format, published once it's
     /// known so the overlay can compute the same aspect-fit rect that
     /// `.resizeAspect` uses, without needing anything from the preview layer.
     @Published var videoDimensions: CGSize?
+}
+
+final class CameraController: NSObject, ObservableObject {
+    @Published var authorizationDenied = false
+    let overlayState = CameraOverlayState()
 
     let stateMachine: DetectionStateMachine
     /// Exposed so the view can attach an AVCaptureVideoPreviewLayer directly.
@@ -21,6 +26,7 @@ final class CameraController: NSObject, ObservableObject {
     var captureSession: AVCaptureSession { session }
 
     private let session = AVCaptureSession()
+    private var captureDevice: AVCaptureDevice?
     /// Only attached to the session while monitoring is on (see
     /// `attachVisionOutput`/`detachVisionOutput`). Simply ignoring frames in
     /// the delegate wasn't enough to save CPU: as long as this output is
@@ -40,7 +46,15 @@ final class CameraController: NSObject, ObservableObject {
     private var previewRequested = false
 
     private var lastAnalysisTime: CFTimeInterval = 0
-    private let minAnalysisInterval: CFTimeInterval = 1.0 / 6.0
+    private var lastHandSeenTime: CFTimeInterval = 0
+    /// Mirrored onto `processingQueue` so `captureOutput` can read preview
+    /// state without a data race.
+    private var isPreviewActiveOnProcessingQueue = false
+    /// 6 FPS while preview is visible or a hand was recently seen; drops to
+    /// 2.5 FPS during background idle (no hand seen for `idleCooldownDuration`).
+    private let activeAnalysisInterval: CFTimeInterval = 1.0 / 6.0
+    private let idleAnalysisInterval: CFTimeInterval = 1.0 / 2.5
+    private let idleCooldownDuration: CFTimeInterval = 2.0
     private let captureFrameRate: Int32 = 6
 
     init(settings: DetectionSettings) {
@@ -48,10 +62,18 @@ final class CameraController: NSObject, ObservableObject {
         super.init()
 
         stateMachine.onPullAlert = {
-            AlertManager.shared.firePullAlert()
+            DispatchQueue.main.async {
+                AlertManager.shared.firePullAlert()
+            }
         }
         stateMachine.onPullEnded = { duration in
             EventLogger.shared.log(type: "pull", duration: duration)
+        }
+    }
+
+    func updateSettings(_ settings: DetectionSettings) {
+        processingQueue.async { [weak self] in
+            self?.stateMachine.settings = settings
         }
     }
 
@@ -64,9 +86,14 @@ final class CameraController: NSObject, ObservableObject {
             attachVisionOutput()
         } else {
             detachVisionOutput()
-            processingQueue.async { [analyzer] in analyzer.reset() }
-            stateMachine.reset()
-            lastGeometry = nil
+            processingQueue.async { [weak self] in
+                guard let self else { return }
+                self.analyzer.reset()
+                self.stateMachine.reset()
+                self.lastAnalysisTime = 0
+                self.lastHandSeenTime = 0
+            }
+            overlayState.lastGeometry = nil
         }
         updateSessionState()
     }
@@ -74,6 +101,12 @@ final class CameraController: NSObject, ObservableObject {
     /// Turns the raw camera preview on/off, independent of monitoring.
     func setPreviewActive(_ on: Bool) {
         previewRequested = on
+        if !on {
+            overlayState.lastGeometry = nil
+        }
+        processingQueue.async { [weak self] in
+            self?.isPreviewActiveOnProcessingQueue = on
+        }
         updateSessionState()
     }
 
@@ -129,8 +162,9 @@ final class CameraController: NSObject, ObservableObject {
         // frame-duration constraint before that gets silently discarded
         // once the format changes underneath it.
         if let device {
+            captureDevice = device
             let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-            videoDimensions = CGSize(width: CGFloat(dims.width), height: CGFloat(dims.height))
+            overlayState.videoDimensions = CGSize(width: CGFloat(dims.width), height: CGFloat(dims.height))
             limitCaptureFrameRate(of: device)
         }
 
@@ -147,6 +181,11 @@ final class CameraController: NSObject, ObservableObject {
             self.session.beginConfiguration()
             if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
             self.session.commitConfiguration()
+            // Re-apply hardware frame duration cap after adding the output,
+            // since commitConfiguration under a sessionPreset can reset it.
+            if let device = self.captureDevice {
+                self.limitCaptureFrameRate(of: device)
+            }
         }
     }
 
@@ -177,7 +216,9 @@ final class CameraController: NSObject, ObservableObject {
     /// so the target duration is clamped into that range before assigning,
     /// rather than assuming every device accepts the exact target rate.
     private func limitCaptureFrameRate(of device: AVCaptureDevice) {
-        guard let range = device.activeFormat.videoSupportedFrameRateRanges.first else { return }
+        guard let range = device.activeFormat.videoSupportedFrameRateRanges.max(by: {
+            $0.maxFrameDuration < $1.maxFrameDuration
+        }) else { return }
 
         var duration = CMTime(value: 1, timescale: captureFrameRate)
         if duration < range.minFrameDuration { duration = range.minFrameDuration }
@@ -199,24 +240,47 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
         guard monitoringRequested else { return }
 
         let now = CACurrentMediaTime()
-        guard now - lastAnalysisTime >= minAnalysisInterval else { return }
+        let previewActive = isPreviewActiveOnProcessingQueue
+        let isRecentlyActive = previewActive || (now - lastHandSeenTime < idleCooldownDuration)
+        let targetInterval = isRecentlyActive ? activeAnalysisInterval : idleAnalysisInterval
+        guard now - lastAnalysisTime >= targetInterval else { return }
         lastAnalysisTime = now
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let frame = analyzer.analyze(pixelBuffer: pixelBuffer, orientation: .up)
+        let result = analyzer.analyze(
+            pixelBuffer: pixelBuffer,
+            orientation: .up,
+            alwaysSegmentHair: previewActive,
+            settings: stateMachine.settings
+        )
+        if result.hasHands {
+            lastHandSeenTime = now
+        }
 
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.monitoringRequested else { return }
-            self.lastGeometry = frame
-            let zone = classifyZone(frame)
-            let wasPulling = self.stateMachine.state == .pulling
-            self.stateMachine.update(zone: zone)
-            if !wasPulling, self.stateMachine.state == .pulling {
+        let wasPulling = stateMachine.state == .pulling
+        stateMachine.update(zone: result.zone)
+        let newState = stateMachine.state
+        let didStartPulling = !wasPulling && newState == .pulling
+
+        // Background mode: avoid waking the main thread or retaining the
+        // camera pool's pixelBuffer unless preview is open or a pull
+        // screenshot actually needs to be captured.
+        if didStartPulling, let geometry = result.geometry {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.monitoringRequested else { return }
+                if previewActive {
+                    self.overlayState.lastGeometry = geometry
+                }
                 PullScreenshotService.shared.capture(
                     pixelBuffer: pixelBuffer,
-                    geometry: frame,
-                    state: self.stateMachine.state
+                    geometry: geometry,
+                    state: newState
                 )
+            }
+        } else if previewActive, let geometry = result.geometry {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.monitoringRequested, self.previewRequested else { return }
+                self.overlayState.lastGeometry = geometry
             }
         }
     }

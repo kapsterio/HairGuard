@@ -138,12 +138,16 @@ struct ScreenshotsView: View {
         }
     }
 
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy年M月d日"
+        return formatter
+    }()
+
     private func dayLabel(_ day: Date) -> String {
         if calendar.isDateInToday(day) { return "今天" }
         if calendar.isDateInYesterday(day) { return "昨天" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy年M月d日"
-        return formatter.string(from: day)
+        return Self.dayFormatter.string(from: day)
     }
 }
 
@@ -229,10 +233,14 @@ private struct ScreenshotThumbnail: View {
         }
     }
 
-    private func timeLabel(_ date: Date) -> String {
+    private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
-        return formatter.string(from: date)
+        return formatter
+    }()
+
+    private func timeLabel(_ date: Date) -> String {
+        Self.timeFormatter.string(from: date)
     }
 }
 

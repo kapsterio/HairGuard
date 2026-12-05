@@ -29,7 +29,9 @@ final class PullScreenshotService: ObservableObject {
 
     private let directory: URL
     private let ioQueue = DispatchQueue(label: "hairguard.screenshot.io")
-    private let ciContext = CIContext()
+    /// Created lazily so Metal/CI resources aren't allocated at launch when no
+    /// screenshot has been captured yet.
+    private lazy var ciContext = CIContext()
     private let filenameFormatter: DateFormatter
     private var pruneTimer: Timer?
 

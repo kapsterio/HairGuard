@@ -2,20 +2,14 @@ import SwiftUI
 
 struct CameraView: View {
     @EnvironmentObject var appState: AppState
-    // Observed directly (not just read through appState) because
-    // lastGeometry/videoDimensions are @Published on CameraController itself
-    // — reading them through a non-@ObservedObject reference doesn't trigger
-    // a re-render when only *those* properties change, only when something
-    // on `appState` does.
-    @ObservedObject var camera: CameraController
+    let camera: CameraController
 
     var body: some View {
         VStack(spacing: 12) {
             ZStack {
                 CameraPreviewLayerView(session: camera.captureSession)
-                OverlayCanvasView(
-                    videoDimensions: camera.videoDimensions,
-                    geometry: camera.lastGeometry,
+                CameraOverlayHostView(
+                    overlayState: camera.overlayState,
                     state: appState.currentState
                 )
             }
@@ -75,26 +69,44 @@ struct CameraView: View {
     }
 }
 
+private struct CameraOverlayHostView: View {
+    @ObservedObject var overlayState: CameraOverlayState
+    let state: GuardState
+
+    var body: some View {
+        OverlayCanvasView(
+            videoDimensions: overlayState.videoDimensions,
+            geometry: overlayState.lastGeometry,
+            state: state
+        )
+    }
+}
+
 private struct LegendView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            LegendRow(swatch: AnyView(RoundedRectangle(cornerRadius: 2).fill(.orange.opacity(0.6)).frame(width: 14, height: 10)),
-                      text: "橙/红色蒙版 = 图像分割识别出的头发区域（手进入持续触发提醒，红=正在判定为拔）")
-            LegendRow(swatch: AnyView(HStack(spacing: 1) { Circle().fill(.green).frame(width: 5, height: 5); Circle().fill(.blue).frame(width: 5, height: 5) }),
-                      text: "绿色骨架/绿点 = 手部关键点，蓝点 = 手腕；指尖变红表示接触头发区域")
+            LegendRow(text: "橙/红色蒙版 = 图像分割识别出的头发区域（手进入持续触发提醒，红=正在判定为拔）") {
+                RoundedRectangle(cornerRadius: 2).fill(.orange.opacity(0.6)).frame(width: 14, height: 10)
+            }
+            LegendRow(text: "绿色骨架/绿点 = 手部关键点，蓝点 = 手腕；指尖变红表示接触头发区域") {
+                HStack(spacing: 1) {
+                    Circle().fill(.green).frame(width: 5, height: 5)
+                    Circle().fill(.blue).frame(width: 5, height: 5)
+                }
+            }
         }
         .font(.caption2)
         .foregroundStyle(.secondary)
     }
 }
 
-private struct LegendRow: View {
-    let swatch: AnyView
+private struct LegendRow<Swatch: View>: View {
     let text: String
+    @ViewBuilder let swatch: () -> Swatch
 
     var body: some View {
         HStack(spacing: 6) {
-            swatch.frame(width: 16, alignment: .center)
+            swatch().frame(width: 16, alignment: .center)
             Text(text)
         }
     }
