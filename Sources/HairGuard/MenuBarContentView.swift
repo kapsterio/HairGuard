@@ -24,8 +24,18 @@ struct MenuBarContentView: View {
             }
 
             Button("打开窗口") {
+                NSApp.setActivationPolicy(.regular)
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
+                DispatchQueue.main.async {
+                    for window in NSApp.windows where window.canBecomeMain {
+                        if window.isMiniaturized {
+                            window.deminiaturize(nil)
+                        }
+                        window.makeKeyAndOrderFront(nil)
+                    }
+                    NSApp.activate(ignoringOtherApps: true)
+                }
             }
 
             Divider()

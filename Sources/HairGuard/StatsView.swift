@@ -13,13 +13,23 @@ struct StatsView: View {
     private var calendar: Calendar { Calendar.current }
     private var today: Date { calendar.startOfDay(for: Date()) }
 
-    private var todaysEvents: [GuardEvent] {
-        store.events.filter { calendar.isDate($0.timestamp, inSameDayAs: today) }
+    private var todaysPulls: [GuardEvent] {
+        store.events.filter {
+            $0.type == "pull" && calendar.isDate($0.timestamp, inSameDayAs: today)
+        }
     }
 
-    private var todayPulls: Int { todaysEvents.filter { $0.type == "pull" }.count }
-    private var todayMinutes: Double {
-        todaysEvents.filter { $0.type == "pull" }.reduce(0.0) { $0 + $1.durationSec } / 60.0
+    private var todayPullCount: Int { todaysPulls.count }
+
+    private var todayDurationSeconds: Double {
+        todaysPulls.reduce(0.0) { $0 + $1.durationSec }
+    }
+
+    private var todayDurationText: String {
+        if todayDurationSeconds < 60 {
+            return "\(Int(todayDurationSeconds.rounded())) 秒"
+        }
+        return String(format: "%.1f 分钟", todayDurationSeconds / 60.0)
     }
 
     private var daily: [DailyCount] {
@@ -39,37 +49,144 @@ struct StatsView: View {
         }
     }
 
+    private var fourteenDayTotal: Int {
+        daily.reduce(0) { $0 + $1.pulls }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("今日概览").font(.headline)
-            HStack(spacing: 24) {
-                StatTile(title: "拔毛次数", value: "\(todayPulls)")
-                StatTile(title: "累计时长", value: String(format: "%.1f 分钟", todayMinutes))
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 12) {
+                    StatCard(
+                        title: "今日拔毛次数",
+                        value: "\(todayPullCount)",
+                        unit: "次",
+                        systemImage: "hand.raised",
+                        tint: todayPullCount > 0 ? .red : .green
+                    )
+                    StatCard(
+                        title: "今日累计时长",
+                        value: todayDurationText,
+                        unit: nil,
+                        systemImage: "clock",
+                        tint: .orange
+                    )
+                    StatCard(
+                        title: "近 14 天总计",
+                        value: "\(fourteenDayTotal)",
+                        unit: "次",
+                        systemImage: "calendar",
+                        tint: .accentColor
+                    )
+                }
 
-            Text("最近 14 天趋势").font(.headline)
-            Chart(daily) { item in
-                BarMark(x: .value("日期", item.day, unit: .day), y: .value("拔毛次数", item.pulls))
-                    .foregroundStyle(.red)
+                trendCard
             }
-            .frame(height: 220)
-
-            Spacer()
+            .padding(20)
         }
-        .padding(20)
-        .frame(minWidth: 520, minHeight: 380)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var trendCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("最近 14 天趋势")
+                    .font(.headline)
+                Spacer()
+                Text("每日拔毛次数")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Chart(daily) { item in
+                BarMark(
+                    x: .value("日期", item.day, unit: .day),
+                    y: .value("拔毛次数", item.pulls)
+                )
+                .foregroundStyle(Color.red.gradient)
+                .cornerRadius(4)
+            }
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .day, count: 2)) { value in
+                    AxisGridLine()
+                    AxisTick()
+                    AxisValueLabel(format: .dateTime.month(.defaultDigits).day(.defaultDigits))
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading) {
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                    AxisValueLabel()
+                }
+            }
+            .frame(height: 240)
+            .overlay {
+                if fourteenDayTotal == 0 {
+                    VStack(spacing: 6) {
+                        Image(systemName: "checkmark.seal")
+                            .font(.title2)
+                            .foregroundStyle(.green)
+                        Text("最近 14 天暂无记录，继续保持")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+        )
     }
 }
 
-private struct StatTile: View {
+private struct StatCard: View {
     let title: String
     let value: String
+    let unit: String?
+    let systemImage: String
+    let tint: Color
 
     var body: some View {
-        VStack(alignment: .leading) {
-            Text(value).font(.system(size: 24, weight: .bold))
-            Text(title).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.callout)
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(size: 26, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                if let unit {
+                    Text(unit)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
-        .frame(minWidth: 90, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+        )
     }
 }

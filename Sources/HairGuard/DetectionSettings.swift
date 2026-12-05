@@ -5,6 +5,14 @@ enum Sensitivity: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var shortName: String {
+        switch self {
+        case .low: return "低"
+        case .medium: return "中"
+        case .high: return "高"
+        }
+    }
+
     var displayName: String {
         switch self {
         case .low: return "低（反应慢，误报少）"
