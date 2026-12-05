@@ -22,10 +22,8 @@ final class CameraController: NSObject, ObservableObject {
 
     private let session = AVCaptureSession()
     /// Only attached to the session while monitoring is on (see
-    /// `attachVisionOutput`/`detachVisionOutput`). Simply ignoring frames in
-    /// the delegate wasn't enough to save CPU: as long as this output is
-    /// attached, AVFoundation still has to format-convert every delivered
-    /// frame to BGRA for it, whether or not we do anything with the result.
+    /// `attachVisionOutput`/`detachVisionOutput`). Detaching avoids waking
+    /// `processingQueue` and delivering sample buffers when monitoring is off.
     /// The preview layer pulls frames straight from the session and never
     /// needs this output at all.
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -117,7 +115,10 @@ final class CameraController: NSObject, ObservableObject {
             session.addInput(input)
         }
 
-        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        // Leave videoSettings as nil so AVFoundation delivers the camera's
+        // native format (typically YUV 420v/420f) with zero per-frame color
+        // conversion — Vision and CoreImage both consume YUV natively.
+        videoOutput.videoSettings = nil
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: processingQueue)
         // Not added here: attached on demand only while monitoring is on.
