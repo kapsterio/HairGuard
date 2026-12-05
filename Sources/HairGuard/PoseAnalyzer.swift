@@ -11,18 +11,11 @@ struct HairMask {
     let height: Int
     /// Tightly packed `width * height` bytes (row 0 = top of image).
     let values: [UInt8]
-
-    /// Probability threshold (out of 255) above which a pixel counts as hair.
-    static let pixelThreshold: UInt8 = 115
-    /// Sampling radius in mask pixels (~3% of a 256px mask). Checking a small
-    /// neighborhood instead of a single pixel is essential because fingers
-    /// reaching into hair occlude the hair directly underneath them, causing
-    /// the pixel at the fingertip itself to be classified as skin.
-    static let hitRadius: Int = 8
-    /// Minimum number of stride-2 hair samples in the neighborhood to count as
-    /// touching hair (out of ~50 samples in an r=8 disk), filtering out
-    /// isolated 1-2 px segmentation specks.
-    static let minNeighborhoodHits: Int = 4
+    /// Active sensitivity thresholds captured for this frame so both detection
+    /// and overlay visualization stay in sync.
+    let pixelThreshold: UInt8
+    let hitRadius: Int
+    let minNeighborhoodHits: Int
 
     private static let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
 
@@ -37,7 +30,7 @@ struct HairMask {
         let bScale = isPulling ? 45 : 0
 
         var table = [UInt32](repeating: 0, count: 256)
-        for v in Int(pixelThreshold)...255 {
+        for v in 0...255 {
             let a = UInt32((v * maxAlpha) / 255)
             let aInt = Int(a)
             let r = UInt32((rScale * aInt) / 255)
@@ -57,12 +50,15 @@ struct HairMask {
         width: Int,
         height: Int,
         bytesPerRow: Int,
-        baseAddress: UnsafePointer<UInt8>
+        baseAddress: UnsafePointer<UInt8>,
+        pixelThreshold: UInt8,
+        hitRadius: Int,
+        minNeighborhoodHits: Int
     ) -> Bool {
         guard width > 0, height > 0 else { return false }
         let cx = Int(point.x * CGFloat(width))
         let cy = Int((1.0 - point.y) * CGFloat(height))
-        let r = Self.hitRadius
+        let r = hitRadius
         let r2 = r * r
         let minX = max(0, cx - r)
         let maxX = min(width - 1, cx + r)
@@ -78,9 +74,9 @@ struct HairMask {
             var x = minX
             while x <= maxX {
                 let dx = x - cx
-                if dx * dx + dy * dy <= r2 && rowPtr[x] >= Self.pixelThreshold {
+                if dx * dx + dy * dy <= r2 && rowPtr[x] >= pixelThreshold {
                     hits += 1
-                    if hits >= Self.minNeighborhoodHits { return true }
+                    if hits >= minNeighborhoodHits { return true }
                 }
                 x += 2
             }
@@ -95,7 +91,16 @@ struct HairMask {
         guard width > 0, height > 0, values.count == width * height else { return false }
         return values.withUnsafeBufferPointer { buf in
             guard let base = buf.baseAddress else { return false }
-            return Self.isPointInHairZone(point, width: width, height: height, bytesPerRow: width, baseAddress: base)
+            return Self.isPointInHairZone(
+                point,
+                width: width,
+                height: height,
+                bytesPerRow: width,
+                baseAddress: base,
+                pixelThreshold: pixelThreshold,
+                hitRadius: hitRadius,
+                minNeighborhoodHits: minNeighborhoodHits
+            )
         }
     }
 
@@ -109,13 +114,15 @@ struct HairMask {
         guard let mutableData = NSMutableData(length: count * 4) else { return nil }
         let dst = mutableData.mutableBytes.assumingMemoryBound(to: UInt32.self)
         let lut = isPulling ? Self.pullingLUT : Self.idleLUT
+        let threshold = pixelThreshold
 
         values.withUnsafeBufferPointer { srcBuf in
             guard let src = srcBuf.baseAddress else { return }
             lut.withUnsafeBufferPointer { lutBuf in
                 guard let lutBase = lutBuf.baseAddress else { return }
                 for i in 0..<count {
-                    dst[i] = lutBase[Int(src[i])]
+                    let v = src[i]
+                    dst[i] = v >= threshold ? lutBase[Int(v)] : 0
                 }
             }
         }
@@ -245,7 +252,8 @@ final class PoseAnalyzer {
     func analyze(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
-        alwaysSegmentHair: Bool = true
+        alwaysSegmentHair: Bool = true,
+        settings: DetectionSettings = DetectionSettings.preset(.medium)
     ) -> AnalysisResult {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
 
@@ -257,7 +265,7 @@ final class PoseAnalyzer {
             } catch {
                 return AnalysisResult(zone: .none, hasHands: false, geometry: FrameGeometry(hairMask: nil, hands: []))
             }
-            let hairMask = Self.extractHairMask(from: hairRequest?.results)
+            let hairMask = Self.extractHairMask(from: hairRequest?.results, settings: settings)
             let hands = Self.extractHands(from: handRequest.results)
             let geometry = FrameGeometry(hairMask: hairMask, hands: hands)
             return AnalysisResult(zone: classifyZone(geometry), hasHands: !hands.isEmpty, geometry: geometry)
@@ -288,11 +296,11 @@ final class PoseAnalyzer {
         // Sample directly from the locked CVPixelBuffer (~50 bytes/fingertip)
         // and only copy the full 64 KB HairMask if a fingertip is actually in
         // hair (needed when a pull episode triggers a screenshot).
-        guard Self.isAnyFingertipInHair(hands, results: hairRequest.results) else {
+        guard Self.isAnyFingertipInHair(hands, results: hairRequest.results, settings: settings) else {
             return AnalysisResult(zone: .none, hasHands: true, geometry: nil)
         }
 
-        let hairMask = Self.extractHairMask(from: hairRequest.results)
+        let hairMask = Self.extractHairMask(from: hairRequest.results, settings: settings)
         return AnalysisResult(
             zone: .hair,
             hasHands: true,
@@ -304,7 +312,11 @@ final class PoseAnalyzer {
         // Segmentation is stateless per frame; nothing to clear.
     }
 
-    private static func isAnyFingertipInHair(_ hands: [HandSample], results: [Any]?) -> Bool {
+    private static func isAnyFingertipInHair(
+        _ hands: [HandSample],
+        results: [Any]?,
+        settings: DetectionSettings
+    ) -> Bool {
         guard let observation = results?.first as? VNPixelBufferObservation else { return false }
         let buffer = observation.pixelBuffer
         let width = CVPixelBufferGetWidth(buffer)
@@ -320,7 +332,16 @@ final class PoseAnalyzer {
 
         for hand in hands {
             for tip in hand.fingertips {
-                if HairMask.isPointInHairZone(tip, width: width, height: height, bytesPerRow: bytesPerRow, baseAddress: src) {
+                if HairMask.isPointInHairZone(
+                    tip,
+                    width: width,
+                    height: height,
+                    bytesPerRow: bytesPerRow,
+                    baseAddress: src,
+                    pixelThreshold: settings.hairPixelThreshold,
+                    hitRadius: settings.hairHitRadius,
+                    minNeighborhoodHits: settings.hairMinNeighborhoodHits
+                ) {
                     return true
                 }
             }
@@ -328,7 +349,7 @@ final class PoseAnalyzer {
         return false
     }
 
-    private static func extractHairMask(from results: [Any]?) -> HairMask? {
+    private static func extractHairMask(from results: [Any]?, settings: DetectionSettings) -> HairMask? {
         guard let observation = results?.first as? VNPixelBufferObservation else { return nil }
         let buffer = observation.pixelBuffer
         let width = CVPixelBufferGetWidth(buffer)
@@ -355,7 +376,14 @@ final class PoseAnalyzer {
                 }
             }
         }
-        return HairMask(width: width, height: height, values: values)
+        return HairMask(
+            width: width,
+            height: height,
+            values: values,
+            pixelThreshold: settings.hairPixelThreshold,
+            hitRadius: settings.hairHitRadius,
+            minNeighborhoodHits: settings.hairMinNeighborhoodHits
+        )
     }
 
     private static func extractHands(from results: [VNHumanHandPoseObservation]?) -> [HandSample] {
