@@ -17,16 +17,9 @@ struct MenuBarContentView: View {
 
             Divider()
 
-            Menu("灵敏度") {
+            Picker("灵敏度", selection: $appState.sensitivity) {
                 ForEach(Sensitivity.allCases) { level in
-                    Button {
-                        appState.sensitivity = level
-                    } label: {
-                        HStack {
-                            Text(level.displayName)
-                            if appState.sensitivity == level { Image(systemName: "checkmark") }
-                        }
-                    }
+                    Text(level.displayName).tag(level)
                 }
             }
 

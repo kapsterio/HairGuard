@@ -2,11 +2,16 @@ import Combine
 import SwiftUI
 
 final class AppState: ObservableObject {
+    private static let sensitivityKey = "hairguard.sensitivity"
+
     @Published var isMonitoring = false
     @Published var currentState: GuardState = .idle
     @Published var cameraDenied = false
-    @Published var sensitivity: Sensitivity = .medium {
-        didSet { camera.stateMachine.settings = DetectionSettings.preset(sensitivity) }
+    @Published var sensitivity: Sensitivity {
+        didSet {
+            UserDefaults.standard.set(sensitivity.rawValue, forKey: Self.sensitivityKey)
+            camera.updateSettings(DetectionSettings.preset(sensitivity))
+        }
     }
 
     let camera: CameraController
@@ -17,7 +22,10 @@ final class AppState: ObservableObject {
     private var monitoringPausedByLock = false
 
     init() {
-        camera = CameraController(settings: DetectionSettings.preset(.medium))
+        let saved = UserDefaults.standard.string(forKey: Self.sensitivityKey)
+            .flatMap(Sensitivity.init(rawValue:)) ?? .medium
+        sensitivity = saved
+        camera = CameraController(settings: DetectionSettings.preset(saved))
 
         camera.stateMachine.onStateChange = { [weak self] state in
             DispatchQueue.main.async { self?.currentState = state }
