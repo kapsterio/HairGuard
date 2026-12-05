@@ -1,10 +1,8 @@
 import AppKit
 import UserNotifications
 
-/// Fans a detected zone-transition out to the three feedback channels the
-/// user asked for: sound, on-screen flash, and a system notification.
-/// Gentle ("approaching") and strong ("pulling") alerts use the same
-/// channels at different intensities.
+/// Fans a detected hair-pulling event out to the three feedback channels:
+/// sound, on-screen flash, and a system notification.
 final class AlertManager {
     static let shared = AlertManager()
 
@@ -13,12 +11,6 @@ final class AlertManager {
 
     func requestNotificationPermission() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
-
-    func fireApproachAlert() {
-        NSSound(named: "Pop")?.play()
-        OverlayController.shared.flash(color: .systemYellow, intensity: .soft)
-        notify(title: "手靠近头发了", body: "留意一下，是不是又要抓头发了？", sound: false)
     }
 
     func firePullAlert() {

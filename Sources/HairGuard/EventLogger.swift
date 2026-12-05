@@ -2,7 +2,7 @@ import Foundation
 
 struct GuardEvent: Codable {
     let timestamp: Date
-    let type: String // "approach" | "pull"
+    let type: String // "pull" (legacy logs may also contain "approach")
     let durationSec: Double
 }
 

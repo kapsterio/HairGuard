@@ -66,7 +66,7 @@ final class PullScreenshotService: ObservableObject {
     /// `ImageRenderer` is main-actor isolated. Cheap enough to do inline
     /// since this only runs once per pull episode, not per frame.
     @MainActor
-    func capture(pixelBuffer: CVPixelBuffer, geometry: FrameGeometry, state: GuardState, approachWarningEnabled: Bool) {
+    func capture(pixelBuffer: CVPixelBuffer, geometry: FrameGeometry, state: GuardState) {
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
         let imageSize = CGSize(width: cgImage.width, height: cgImage.height)
@@ -77,8 +77,7 @@ final class PullScreenshotService: ObservableObject {
             OverlayCanvasView(
                 videoDimensions: imageSize,
                 geometry: geometry,
-                state: state,
-                approachWarningEnabled: approachWarningEnabled
+                state: state
             )
         }
         .frame(width: imageSize.width, height: imageSize.height)
