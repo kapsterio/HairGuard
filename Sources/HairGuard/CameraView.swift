@@ -89,13 +89,13 @@ private struct LegendView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             LegendRow(swatch: AnyView(RoundedRectangle(cornerRadius: 2).stroke(.cyan, lineWidth: 2).frame(width: 14, height: 10)),
-                      text: "青色方框 = Vision 实际检测到的人脸位置")
+                      text: "青色方框 = Vision 实际检测到的人脸位置（虚线=暂时丢失，沿用上一次位置）")
             if approachWarningEnabled {
                 LegendRow(swatch: AnyView(Circle().stroke(.yellow, style: StrokeStyle(lineWidth: 1, dash: [3, 2])).frame(width: 12, height: 12)),
-                          text: "黄色虚线圆 = 预警区（手进入即触发轻提醒）")
+                          text: "黄色虚线轮廓 = 预警区（整个头部外扩一圈，手进入即触发轻提醒）")
             }
             LegendRow(swatch: AnyView(Circle().stroke(.orange, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 12, height: 12)),
-                      text: "橙/红色虚线圆 = 头发区（手进入即触发强提醒，红=正在判定为拔）")
+                      text: "橙/红色区域 = 头发区（随转头/低头/歪头变形，手进入即触发强提醒，红=正在判定为拔）")
             LegendRow(swatch: AnyView(HStack(spacing: 1) { Circle().fill(.green).frame(width: 5, height: 5); Circle().fill(.blue).frame(width: 5, height: 5) }),
                       text: "绿色骨架/绿点 = 手部关键点，蓝点 = 手腕；指尖变黄/红表示进入对应区域")
         }

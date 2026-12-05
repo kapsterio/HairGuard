@@ -72,6 +72,7 @@ final class CameraController: NSObject, ObservableObject {
             attachVisionOutput()
         } else {
             detachVisionOutput()
+            processingQueue.async { [analyzer] in analyzer.reset() }
             stateMachine.reset()
             lastGeometry = nil
         }
