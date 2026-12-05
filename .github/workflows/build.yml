@@ -1,0 +1,28 @@
+name: Build macOS App
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build HairGuard.app
+        run: bash ./build.sh
+
+      - name: Package HairGuard.app
+        run: |
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent .build/release/HairGuard.app dist/HairGuard-macos.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HairGuard-macos
+          path: dist/HairGuard-macos.zip
+          retention-days: 30
