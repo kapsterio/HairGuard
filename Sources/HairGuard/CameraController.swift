@@ -250,7 +250,8 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
         let result = analyzer.analyze(
             pixelBuffer: pixelBuffer,
             orientation: .up,
-            alwaysSegmentHair: previewActive
+            alwaysSegmentHair: previewActive,
+            settings: stateMachine.settings
         )
         if result.hasHands {
             lastHandSeenTime = now
