@@ -2,13 +2,12 @@ import Foundation
 
 enum GuardState: Equatable {
     case idle
-    case approaching
     case pulling
 }
 
-/// Consumes a per-frame hand zone classification and turns it into debounced
-/// "approaching" / "pulling" states, firing alert callbacks and reporting
-/// completed pull episodes for logging.
+/// Consumes a per-frame hand zone classification and turns it into a debounced
+/// "pulling" state, firing alert callbacks and reporting completed pull
+/// episodes for logging.
 final class DetectionStateMachine {
     var settings: DetectionSettings
 
@@ -18,16 +17,11 @@ final class DetectionStateMachine {
         }
     }
 
-    private var approachEnteredAt: Date?
-    private var approachLastSeenAt: Date?
-    private var lastApproachAlertAt: Date?
-
     private var hairEnteredAt: Date?
     private var hairLastSeenAt: Date?
     private var lastPullAlertAt: Date?
     private var pullConfirmed = false
 
-    var onApproachAlert: (() -> Void)?
     var onPullAlert: (() -> Void)?
     var onPullEnded: ((TimeInterval) -> Void)?
     var onStateChange: ((GuardState) -> Void)?
@@ -38,9 +32,6 @@ final class DetectionStateMachine {
 
     func reset() {
         state = .idle
-        approachEnteredAt = nil
-        approachLastSeenAt = nil
-        lastApproachAlertAt = nil
         hairEnteredAt = nil
         hairLastSeenAt = nil
         lastPullAlertAt = nil
@@ -49,7 +40,6 @@ final class DetectionStateMachine {
 
     func update(zone: HandZone, at now: Date = Date()) {
         updateHairTracking(zone: zone, now: now)
-        updateApproachTracking(zone: zone, now: now)
         evaluateState(now: now)
     }
 
@@ -68,17 +58,6 @@ final class DetectionStateMachine {
         pullConfirmed = false
     }
 
-    private func updateApproachTracking(zone: HandZone, now: Date) {
-        if zone >= .approach {
-            if approachEnteredAt == nil { approachEnteredAt = now }
-            approachLastSeenAt = now
-            return
-        }
-        guard let lastSeen = approachLastSeenAt, now.timeIntervalSince(lastSeen) > settings.zoneExitGrace else { return }
-        approachEnteredAt = nil
-        approachLastSeenAt = nil
-    }
-
     private func evaluateState(now: Date) {
         if let hairStart = hairEnteredAt, now.timeIntervalSince(hairStart) >= settings.pullHoldTime {
             state = .pulling
@@ -86,12 +65,6 @@ final class DetectionStateMachine {
             if lastPullAlertAt == nil || now.timeIntervalSince(lastPullAlertAt!) >= settings.pullAlertRepeatInterval {
                 lastPullAlertAt = now
                 onPullAlert?()
-            }
-        } else if let approachStart = approachEnteredAt, now.timeIntervalSince(approachStart) >= settings.approachHoldTime {
-            state = .approaching
-            if lastApproachAlertAt == nil || now.timeIntervalSince(lastApproachAlertAt!) >= settings.approachAlertCooldown {
-                lastApproachAlertAt = now
-                onApproachAlert?()
             }
         } else {
             state = .idle
