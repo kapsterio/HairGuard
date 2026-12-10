@@ -24,9 +24,9 @@ struct MainWindowView: View {
 
         var title: String {
             switch self {
-            case .camera: return "实时画面"
-            case .stats: return "统计"
-            case .screenshots: return "截图"
+            case .camera: return L10n.string("tab.camera")
+            case .stats: return L10n.string("tab.stats")
+            case .screenshots: return L10n.string("tab.screenshots")
             }
         }
 
@@ -163,7 +163,7 @@ struct MainWindowView: View {
             }
         }
         .buttonStyle(.plain)
-        .help(appState.isMonitoring ? "暂停监测" : "开始监测")
+        .help(appState.isMonitoring ? L10n.string("monitoring.pause") : L10n.string("monitoring.start"))
     }
 
     private var centerButtonColor: Color {
@@ -198,7 +198,7 @@ struct MainWindowView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("设置")
+        .help(L10n.string("settings.title"))
         .popover(isPresented: $showingSettings, arrowEdge: .top) {
             SettingsPopoverView()
                 .environmentObject(appState)
@@ -215,10 +215,10 @@ private struct SettingsPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("检测灵敏度")
+            Text(L10n.string("settings.sensitivity.header"))
                 .font(.headline)
 
-            Picker("灵敏度", selection: $appState.sensitivity) {
+            Picker(L10n.string("settings.sensitivity.label"), selection: $appState.sensitivity) {
                 ForEach(Sensitivity.allCases) { level in
                     Text(level.displayName).tag(level)
                 }
@@ -230,11 +230,12 @@ private struct SettingsPopoverView: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("自动保存截图")
+                    Text(L10n.string("settings.autoSave.title"))
                         .font(.headline)
-                    Text("检测到抓头发时自动抓拍")
+                    Text(L10n.string("settings.autoSave.subtitle"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Toggle("", isOn: $appState.autoSaveScreenshots)
@@ -242,8 +243,15 @@ private struct SettingsPopoverView: View {
                     .labelsHidden()
                     .controlSize(.small)
             }
+
+            Divider()
+
+            Label(L10n.string("settings.privacyNotice"), systemImage: "lock.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .frame(width: 240)
+        .frame(width: 280)
     }
 }

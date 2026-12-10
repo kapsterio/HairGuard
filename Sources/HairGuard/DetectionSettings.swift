@@ -7,17 +7,17 @@ enum Sensitivity: String, CaseIterable, Identifiable {
 
     var shortName: String {
         switch self {
-        case .low: return "低"
-        case .medium: return "中"
-        case .high: return "高"
+        case .low: return L10n.string("sensitivity.low.short")
+        case .medium: return L10n.string("sensitivity.medium.short")
+        case .high: return L10n.string("sensitivity.high.short")
         }
     }
 
     var displayName: String {
         switch self {
-        case .low: return "低（反应慢，误报少）"
-        case .medium: return "中（推荐）"
-        case .high: return "高（反应快，误报可能增多）"
+        case .low: return L10n.string("sensitivity.low.full")
+        case .medium: return L10n.string("sensitivity.medium.full")
+        case .high: return L10n.string("sensitivity.high.full")
         }
     }
 }

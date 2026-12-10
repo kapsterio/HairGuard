@@ -17,11 +17,11 @@ struct CameraView: View {
 
             if appState.cameraDenied {
                 ContentUnavailableView {
-                    Label("无法访问摄像头", systemImage: "video.slash")
+                    Label(L10n.string("camera.denied.title"), systemImage: "video.slash")
                 } description: {
-                    Text("请在“系统设置 > 隐私与安全性 > 摄像头”中允许 HairGuard 使用摄像头。")
+                    Text(L10n.string("camera.denied.description"))
                 } actions: {
-                    Button("打开系统设置") {
+                    Button(L10n.string("camera.openSettings")) {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
                             NSWorkspace.shared.open(url)
                         }

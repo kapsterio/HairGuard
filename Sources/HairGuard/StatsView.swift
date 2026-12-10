@@ -27,9 +27,9 @@ struct StatsView: View {
 
     private var todayDurationText: String {
         if todayDurationSeconds < 60 {
-            return "\(Int(todayDurationSeconds.rounded())) 秒"
+            return L10n.format("stats.durationSeconds", Int(todayDurationSeconds.rounded()))
         }
-        return String(format: "%.1f 分钟", todayDurationSeconds / 60.0)
+        return L10n.format("stats.durationMinutes", todayDurationSeconds / 60.0)
     }
 
     private var daily: [DailyCount] {
@@ -58,23 +58,23 @@ struct StatsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
                     StatCard(
-                        title: "今日拔毛次数",
+                        title: L10n.string("stats.todayPulls"),
                         value: "\(todayPullCount)",
-                        unit: "次",
+                        unit: L10n.string("stats.countUnit"),
                         systemImage: "hand.raised",
                         tint: todayPullCount > 0 ? .red : .green
                     )
                     StatCard(
-                        title: "今日累计时长",
+                        title: L10n.string("stats.todayDuration"),
                         value: todayDurationText,
                         unit: nil,
                         systemImage: "clock",
                         tint: .orange
                     )
                     StatCard(
-                        title: "近 14 天总计",
+                        title: L10n.string("stats.fourteenDayTotal"),
                         value: "\(fourteenDayTotal)",
-                        unit: "次",
+                        unit: L10n.string("stats.countUnit"),
                         systemImage: "calendar",
                         tint: .accentColor
                     )
@@ -90,18 +90,18 @@ struct StatsView: View {
     private var trendCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("最近 14 天趋势")
+                Text(L10n.string("stats.trendTitle"))
                     .font(.headline)
                 Spacer()
-                Text("每日拔毛次数")
+                Text(L10n.string("stats.trendSubtitle"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Chart(daily) { item in
                 BarMark(
-                    x: .value("日期", item.day, unit: .day),
-                    y: .value("拔毛次数", item.pulls)
+                    x: .value(L10n.string("stats.chartDate"), item.day, unit: .day),
+                    y: .value(L10n.string("stats.chartCount"), item.pulls)
                 )
                 .foregroundStyle(Color.red.gradient)
                 .cornerRadius(4)
@@ -126,7 +126,7 @@ struct StatsView: View {
                         Image(systemName: "checkmark.seal")
                             .font(.title2)
                             .foregroundStyle(.green)
-                        Text("最近 14 天暂无记录，继续保持")
+                        Text(L10n.string("stats.emptyTrend"))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -171,7 +171,7 @@ private struct StatCard: View {
                 Text(value)
                     .font(.system(size: 26, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                if let unit {
+                if let unit, !unit.isEmpty {
                     Text(unit)
                         .font(.callout)
                         .foregroundStyle(.secondary)

@@ -24,8 +24,18 @@
 	<true/>
 	<key>NSCameraReactionEffectGesturesEnabledDefault</key>
 	<false/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh-Hans</string>
+		<string>ru</string>
+		<string>fr</string>
+		<string>de</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>HairGuard 使用摄像头实时检测手部是否靠近或触碰头发，用于在你抓头发前后给出提醒。所有画面仅在本机实时处理，不会被保存或上传。</string>
+	<string>HairGuard uses the camera to detect in real time when your hand approaches or pulls your hair and alert you. All video is processed locally on your device and is never uploaded.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Personal use.</string>
 	<key>CFBundleURLTypes</key>

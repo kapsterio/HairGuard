@@ -7,25 +7,25 @@ struct MenuBarContentView: View {
 
     var body: some View {
         Group {
-            Button(appState.isMonitoring ? "暂停监测" : "开始监测") {
+            Button(appState.isMonitoring ? L10n.string("monitoring.pause") : L10n.string("monitoring.start")) {
                 appState.toggleMonitoring()
             }
 
             if appState.cameraDenied {
-                Text("摄像头权限被拒绝，请在系统设置 > 隐私与安全性 > 摄像头 中开启")
+                Text(L10n.string("menu.cameraDenied"))
             }
 
             Divider()
 
-            Picker("灵敏度", selection: $appState.sensitivity) {
+            Picker(L10n.string("settings.sensitivity.label"), selection: $appState.sensitivity) {
                 ForEach(Sensitivity.allCases) { level in
                     Text(level.displayName).tag(level)
                 }
             }
 
-            Toggle("自动保存截图", isOn: $appState.autoSaveScreenshots)
+            Toggle(L10n.string("settings.autoSave.title"), isOn: $appState.autoSaveScreenshots)
 
-            Button("打开窗口") {
+            Button(L10n.string("menu.openWindow")) {
                 NSApp.setActivationPolicy(.regular)
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
@@ -42,7 +42,7 @@ struct MenuBarContentView: View {
 
             Divider()
 
-            Button("退出") {
+            Button(L10n.string("menu.quit")) {
                 NSApp.terminate(nil)
             }
         }

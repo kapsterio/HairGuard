@@ -52,12 +52,12 @@ struct ScreenshotsView: View {
         Group {
             if store.screenshots.isEmpty {
                 ContentUnavailableView(
-                    "暂无截图",
+                    L10n.string("screenshots.empty.title"),
                     systemImage: "photo.on.rectangle.angled",
                     description: Text(
                         appState.autoSaveScreenshots
-                            ? "检测到抓头发时会自动保存"
-                            : "已关闭自动保存截图，可在设置中开启"
+                            ? L10n.string("screenshots.empty.autoSaveOn")
+                            : L10n.string("screenshots.empty.autoSaveOff")
                     )
                 )
             } else {
@@ -105,13 +105,13 @@ struct ScreenshotsView: View {
             isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
             titleVisibility: .visible
         ) {
-            Button("删除", role: .destructive) {
+            Button(L10n.string("screenshots.delete"), role: .destructive) {
                 guard let items = pendingDeletion?.items else { return }
                 store.delete(items)
                 selectedURLs.subtract(items.map(\.url))
                 if selectedURLs.isEmpty { isSelecting = false }
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.string("screenshots.cancel"), role: .cancel) {}
         }
     }
 
@@ -181,34 +181,38 @@ struct ScreenshotsView: View {
     private var actionBar: some View {
         HStack(spacing: 10) {
             if isSelecting {
-                Text("已选 \(selectedURLs.count) 张")
+                Text(L10n.format("screenshots.selectedCount", selectedURLs.count))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                 Spacer()
-                Button(selectedURLs.count == store.screenshots.count ? "取消全选" : "全选") {
+                Button(
+                    selectedURLs.count == store.screenshots.count
+                        ? L10n.string("screenshots.deselectAll")
+                        : L10n.string("screenshots.selectAll")
+                ) {
                     if selectedURLs.count == store.screenshots.count {
                         selectedURLs.removeAll()
                     } else {
                         selectedURLs = Set(store.screenshots.map(\.url))
                     }
                 }
-                Button("删除所选", role: .destructive) {
+                Button(L10n.string("screenshots.deleteSelected"), role: .destructive) {
                     let items = store.screenshots.filter { selectedURLs.contains($0.url) }
                     guard !items.isEmpty else { return }
                     pendingDeletion = PendingDeletion(
                         items: items,
-                        message: "确定删除这 \(items.count) 张截图吗？此操作无法撤销。"
+                        message: L10n.format("screenshots.confirmDeleteMultiple", items.count)
                     )
                 }
                 .disabled(selectedURLs.isEmpty)
-                Button("完成") {
+                Button(L10n.string("screenshots.done")) {
                     isSelecting = false
                     selectedURLs.removeAll()
                 }
             } else {
                 Spacer()
-                Button("选择") {
+                Button(L10n.string("screenshots.select")) {
                     isSelecting = true
                 }
             }
@@ -223,7 +227,7 @@ struct ScreenshotsView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(dayLabel(group.day))
                             .font(.headline)
-                        Text("\(group.items.count) 张")
+                        Text(L10n.format("screenshots.groupCount", group.items.count))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -237,7 +241,7 @@ struct ScreenshotsView: View {
                                 onDelete: {
                                     pendingDeletion = PendingDeletion(
                                         items: [item],
-                                        message: "确定删除这张截图吗？此操作无法撤销。"
+                                        message: L10n.string("screenshots.confirmDeleteSingle")
                                     )
                                 }
                             )
@@ -270,13 +274,14 @@ struct ScreenshotsView: View {
 
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy年M月d日"
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
         return formatter
     }()
 
     private func dayLabel(_ day: Date) -> String {
-        if calendar.isDateInToday(day) { return "今天" }
-        if calendar.isDateInYesterday(day) { return "昨天" }
+        if calendar.isDateInToday(day) { return L10n.string("screenshots.today") }
+        if calendar.isDateInYesterday(day) { return L10n.string("screenshots.yesterday") }
         return Self.dayFormatter.string(from: day)
     }
 }
@@ -343,13 +348,13 @@ private struct ScreenshotThumbnail: View {
             }
         }
         .buttonStyle(.plain)
-        .help(isSelecting ? "点击选中/取消选中" : "点击在预览中打开")
+        .help(isSelecting ? L10n.string("screenshots.helpSelect") : L10n.string("screenshots.helpOpen"))
         .onHover { isHovering = $0 }
         .contextMenu {
-            Button("在预览中打开") { NSWorkspace.shared.open(item.url) }
-            Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+            Button(L10n.string("screenshots.openInPreview")) { NSWorkspace.shared.open(item.url) }
+            Button(L10n.string("screenshots.revealInFinder")) { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
             Divider()
-            Button("删除", role: .destructive, action: onDelete)
+            Button(L10n.string("screenshots.delete"), role: .destructive, action: onDelete)
         }
         .task(id: item.url) {
             let url = item.url

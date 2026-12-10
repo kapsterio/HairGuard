@@ -16,7 +16,11 @@ final class AlertManager {
     func firePullAlert() {
         NSSound(named: "Sosumi")?.play()
         OverlayController.shared.flash(color: .systemRed, intensity: .strong)
-        notify(title: "正在抓头发", body: "放下手，深呼吸一下～", sound: true)
+        notify(
+            title: L10n.string("alert.pull.title"),
+            body: L10n.string("alert.pull.body"),
+            sound: true
+        )
     }
 
     private func notify(title: String, body: String, sound: Bool) {

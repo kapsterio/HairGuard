@@ -21,6 +21,7 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 cp "Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp -R Sources/HairGuard/Resources/*.lproj "$APP_BUNDLE/Contents/Resources/"
 
 echo "==> Compiling CoreML hair segmentation model..."
 xcrun coremlcompiler compile "Resources/HairSegmenter.mlpackage" "$APP_BUNDLE/Contents/Resources"
