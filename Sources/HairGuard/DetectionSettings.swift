@@ -22,6 +22,20 @@ enum Sensitivity: String, CaseIterable, Identifiable {
     }
 }
 
+enum AlertMode: String, CaseIterable, Identifiable {
+    case gentle
+    case geiger
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .gentle: return L10n.string("alertMode.gentle")
+        case .geiger: return L10n.string("alertMode.geiger")
+        }
+    }
+}
+
 struct DetectionSettings: Equatable {
     var pullHoldTime: TimeInterval
     var pullAlertRepeatInterval: TimeInterval

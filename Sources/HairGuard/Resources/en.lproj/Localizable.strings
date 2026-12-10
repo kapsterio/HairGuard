@@ -54,3 +54,8 @@
 "screenshots.helpOpen" = "Click to open in Preview";
 "screenshots.openInPreview" = "Open in Preview";
 "screenshots.revealInFinder" = "Reveal in Finder";
+
+"settings.alertMode.header" = "Alert Mode";
+"settings.alertMode.label" = "Alert Mode";
+"alertMode.gentle" = "Gentle";
+"alertMode.geiger" = "Geiger";

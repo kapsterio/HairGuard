@@ -228,6 +228,19 @@ private struct SettingsPopoverView: View {
 
             Divider()
 
+            Text(L10n.string("settings.alertMode.header"))
+                .font(.headline)
+
+            Picker(L10n.string("settings.alertMode.label"), selection: $appState.alertMode) {
+                ForEach(AlertMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+
+            Divider()
+
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.string("settings.autoSave.title"))

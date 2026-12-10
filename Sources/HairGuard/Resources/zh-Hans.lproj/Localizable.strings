@@ -54,3 +54,8 @@
 "screenshots.helpOpen" = "点击在预览中打开";
 "screenshots.openInPreview" = "在预览中打开";
 "screenshots.revealInFinder" = "在访达中显示";
+
+"settings.alertMode.header" = "提醒模式";
+"settings.alertMode.label" = "提醒模式";
+"alertMode.gentle" = "温和模式";
+"alertMode.geiger" = "盖革模式";

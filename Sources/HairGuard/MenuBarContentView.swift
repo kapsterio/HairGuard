@@ -23,6 +23,12 @@ struct MenuBarContentView: View {
                 }
             }
 
+            Picker(L10n.string("settings.alertMode.label"), selection: $appState.alertMode) {
+                ForEach(AlertMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+
             Toggle(L10n.string("settings.autoSave.title"), isOn: $appState.autoSaveScreenshots)
 
             Button(L10n.string("menu.openWindow")) {

@@ -3,6 +3,7 @@ import SwiftUI
 
 final class AppState: ObservableObject {
     private static let sensitivityKey = "hairguard.sensitivity"
+    private static let alertModeKey = "hairguard.alertMode"
     private static let autoSaveScreenshotsKey = "hairguard.autoSaveScreenshots"
 
     @Published var isMonitoring = false
@@ -12,6 +13,12 @@ final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(sensitivity.rawValue, forKey: Self.sensitivityKey)
             camera.updateSettings(DetectionSettings.preset(sensitivity))
+        }
+    }
+    @Published var alertMode: AlertMode {
+        didSet {
+            UserDefaults.standard.set(alertMode.rawValue, forKey: Self.alertModeKey)
+            AlertManager.shared.mode = alertMode
         }
     }
     @Published var autoSaveScreenshots: Bool {
@@ -31,16 +38,25 @@ final class AppState: ObservableObject {
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.sensitivityKey)
             .flatMap(Sensitivity.init(rawValue:)) ?? .medium
+        let savedAlertMode = UserDefaults.standard.string(forKey: Self.alertModeKey)
+            .flatMap(AlertMode.init(rawValue:)) ?? .gentle
         let savedAutoSave = UserDefaults.standard.object(forKey: Self.autoSaveScreenshotsKey) as? Bool ?? true
         sensitivity = saved
+        alertMode = savedAlertMode
         autoSaveScreenshots = savedAutoSave
+        AlertManager.shared.mode = savedAlertMode
         camera = CameraController(
             settings: DetectionSettings.preset(saved),
             autoSaveScreenshots: savedAutoSave
         )
 
         camera.stateMachine.onStateChange = { [weak self] state in
-            DispatchQueue.main.async { self?.currentState = state }
+            DispatchQueue.main.async {
+                self?.currentState = state
+                if state == .idle {
+                    AlertManager.shared.stopPullEffects()
+                }
+            }
         }
 
         camera.$authorizationDenied

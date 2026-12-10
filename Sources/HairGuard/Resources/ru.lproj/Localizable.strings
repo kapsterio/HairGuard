@@ -54,3 +54,8 @@
 "screenshots.helpOpen" = "Нажмите, чтобы открыть в «Просмотре»";
 "screenshots.openInPreview" = "Открыть в «Просмотре»";
 "screenshots.revealInFinder" = "Показать в Finder";
+
+"settings.alertMode.header" = "Режим оповещения";
+"settings.alertMode.label" = "Режим оповещения";
+"alertMode.gentle" = "Мягкий";
+"alertMode.geiger" = "Гейгер";
