@@ -196,68 +196,80 @@ private struct OverlayBorderView: View {
 }
 
 /// Shared pre-rendered textures for the Geiger radiation overlay.
-/// Generated once on first use and reused across all screens so per-frame
-/// animation performs zero CoreGraphics drawing or backing-store allocation.
+/// Packs all animation frames into static sRGB BGRA texture atlases once on
+/// first use so `CALayer.contents` is assigned once and never swapped per frame
+/// (per-frame animation only updates GPU UV `contentsRect`, avoiding repeated
+/// CoreAnimation image copies and CPU color-space conversions).
 private final class RadiationTextureBank {
     static let shared = RadiationTextureBank()
 
     static let tileSize: CGFloat = 384
+    static let atlasCols: Int = 3
+    static let atlasRows: Int = 2
+    static let frameCount: Int = atlasCols * atlasRows
+
     private static let tilePixels: Int = 384
     private static let vignettePixels: Int = 256
-    private static let frameCount: Int = 6
 
     let vignetteImage: CGImage?
-    let baseTiles: [CGImage]
-    let denseTiles: [CGImage]
+    let baseAtlas: CGImage?
+    let denseAtlas: CGImage?
+
+    static func contentsRect(forFrame index: Int) -> CGRect {
+        let clamped = ((index % frameCount) + frameCount) % frameCount
+        let col = clamped % atlasCols
+        let row = clamped / atlasCols
+        let w = 1.0 / CGFloat(atlasCols)
+        let h = 1.0 / CGFloat(atlasRows)
+        return CGRect(x: CGFloat(col) * w, y: CGFloat(row) * h, width: w, height: h)
+    }
 
     private init() {
         var rng: UInt64 = 0x52414449_4154494F // "RADIATIO"
-        vignetteImage = Self.makeVignetteImage(size: Self.vignettePixels)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
-        var base: [CGImage] = []
-        base.reserveCapacity(Self.frameCount)
-        for _ in 0..<Self.frameCount {
-            if let img = Self.makeGrainTile(
-                size: Self.tilePixels,
-                particleCount: 165,
-                hotChance: 0.12,
-                brightChance: 0.42,
-                streakChance: 0.04,
-                rng: &rng
-            ) {
-                base.append(img)
-            }
-        }
-        baseTiles = base
-
-        var dense: [CGImage] = []
-        dense.reserveCapacity(Self.frameCount)
-        for _ in 0..<Self.frameCount {
-            if let img = Self.makeGrainTile(
-                size: Self.tilePixels,
-                particleCount: 410,
-                hotChance: 0.24,
-                brightChance: 0.46,
-                streakChance: 0.09,
-                rng: &rng
-            ) {
-                dense.append(img)
-            }
-        }
-        denseTiles = dense
+        vignetteImage = Self.makeVignetteImage(size: Self.vignettePixels, colorSpace: colorSpace)
+        baseAtlas = Self.makeGrainAtlas(
+            tileSize: Self.tilePixels,
+            cols: Self.atlasCols,
+            rows: Self.atlasRows,
+            particleCount: 165,
+            hotChance: 0.12,
+            brightChance: 0.42,
+            streakChance: 0.04,
+            colorSpace: colorSpace,
+            rng: &rng
+        )
+        denseAtlas = Self.makeGrainAtlas(
+            tileSize: Self.tilePixels,
+            cols: Self.atlasCols,
+            rows: Self.atlasRows,
+            particleCount: 410,
+            hotChance: 0.24,
+            brightChance: 0.46,
+            streakChance: 0.09,
+            colorSpace: colorSpace,
+            rng: &rng
+        )
     }
 
-    private static func makeVignetteImage(size: Int) -> CGImage? {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
+    /// Creates a native BGRA8888 premultiplied bitmap context matching
+    /// CoreAnimation's preferred GPU texture format on macOS.
+    private static func makeBitmapContext(width: Int, height: Int, colorSpace: CGColorSpace) -> CGContext? {
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        return CGContext(
             data: nil,
-            width: size,
-            height: size,
+            width: width,
+            height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
+            bitmapInfo: bitmapInfo
+        )
+    }
+
+    private static func makeVignetteImage(size: Int, colorSpace: CGColorSpace) -> CGImage? {
+        guard let ctx = makeBitmapContext(width: size, height: size, colorSpace: colorSpace) else {
             return nil
         }
 
@@ -280,28 +292,30 @@ private final class RadiationTextureBank {
         return ctx.makeImage()
     }
 
-    private static func makeGrainTile(
-        size: Int,
+    private static func makeGrainAtlas(
+        tileSize: Int,
+        cols: Int,
+        rows: Int,
         particleCount: Int,
         hotChance: Double,
         brightChance: Double,
         streakChance: Double,
+        colorSpace: CGColorSpace,
         rng: inout UInt64
     ) -> CGImage? {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: size,
-            height: size,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = makeBitmapContext(
+            width: tileSize * cols,
+            height: tileSize * rows,
+            colorSpace: colorSpace
         ) else {
             return nil
         }
 
-        let dim = CGFloat(size)
+        let dimColor = CGColor(colorSpace: colorSpace, components: [0.12, 0.78, 0.22, 0.62])!
+        let brightColor = CGColor(colorSpace: colorSpace, components: [0.28, 1.0, 0.34, 0.88])!
+        let hotColor = CGColor(colorSpace: colorSpace, components: [0.78, 1.0, 0.74, 0.96])!
+
+        let dim = CGFloat(tileSize)
         var dimRects: [CGRect] = []
         var brightRects: [CGRect] = []
         var hotRects: [CGRect] = []
@@ -310,48 +324,63 @@ private final class RadiationTextureBank {
         hotRects.reserveCapacity(particleCount / 4)
 
         let brightThreshold = hotChance + brightChance
-        for _ in 0..<particleCount {
-            let x = CGFloat(nextUnit(&rng)) * dim
-            let y = CGFloat(nextUnit(&rng)) * dim
-            let kind = nextUnit(&rng)
-            let sizeRoll = nextUnit(&rng)
+        for row in 0..<rows {
+            for col in 0..<cols {
+                dimRects.removeAll(keepingCapacity: true)
+                brightRects.removeAll(keepingCapacity: true)
+                hotRects.removeAll(keepingCapacity: true)
 
-            let w: CGFloat
-            let h: CGFloat
-            if sizeRoll < streakChance {
-                w = CGFloat(4.0 + 5.0 * nextUnit(&rng))
-                h = CGFloat(1.5 + 1.5 * nextUnit(&rng))
-            } else if sizeRoll < 0.72 {
-                let s = CGFloat(1.5 + 1.5 * nextUnit(&rng))
-                w = s
-                h = s
-            } else {
-                let s = CGFloat(2.5 + 2.5 * nextUnit(&rng))
-                w = s
-                h = s
+                for _ in 0..<particleCount {
+                    let x = CGFloat(nextUnit(&rng)) * dim
+                    let y = CGFloat(nextUnit(&rng)) * dim
+                    let kind = nextUnit(&rng)
+                    let sizeRoll = nextUnit(&rng)
+
+                    let w: CGFloat
+                    let h: CGFloat
+                    if sizeRoll < streakChance {
+                        w = CGFloat(4.0 + 5.0 * nextUnit(&rng))
+                        h = CGFloat(1.5 + 1.5 * nextUnit(&rng))
+                    } else if sizeRoll < 0.72 {
+                        let s = CGFloat(1.5 + 1.5 * nextUnit(&rng))
+                        w = s
+                        h = s
+                    } else {
+                        let s = CGFloat(2.5 + 2.5 * nextUnit(&rng))
+                        w = s
+                        h = s
+                    }
+
+                    let rect = CGRect(x: x, y: y, width: w, height: h)
+                    if kind < hotChance {
+                        hotRects.append(rect)
+                    } else if kind < brightThreshold {
+                        brightRects.append(rect)
+                    } else {
+                        dimRects.append(rect)
+                    }
+                }
+
+                let originX = CGFloat(col * tileSize)
+                let originY = CGFloat(row * tileSize)
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: originX, y: originY, width: dim, height: dim))
+                ctx.translateBy(x: originX, y: originY)
+
+                if !dimRects.isEmpty {
+                    ctx.setFillColor(dimColor)
+                    ctx.fill(dimRects)
+                }
+                if !brightRects.isEmpty {
+                    ctx.setFillColor(brightColor)
+                    ctx.fill(brightRects)
+                }
+                if !hotRects.isEmpty {
+                    ctx.setFillColor(hotColor)
+                    ctx.fill(hotRects)
+                }
+                ctx.restoreGState()
             }
-
-            let rect = CGRect(x: x, y: y, width: w, height: h)
-            if kind < hotChance {
-                hotRects.append(rect)
-            } else if kind < brightThreshold {
-                brightRects.append(rect)
-            } else {
-                dimRects.append(rect)
-            }
-        }
-
-        if !dimRects.isEmpty {
-            ctx.setFillColor(red: 0.12, green: 0.78, blue: 0.22, alpha: 0.62)
-            ctx.fill(dimRects)
-        }
-        if !brightRects.isEmpty {
-            ctx.setFillColor(red: 0.28, green: 1.0, blue: 0.34, alpha: 0.88)
-            ctx.fill(brightRects)
-        }
-        if !hotRects.isEmpty {
-            ctx.setFillColor(red: 0.78, green: 1.0, blue: 0.74, alpha: 0.96)
-            ctx.fill(hotRects)
         }
         return ctx.makeImage()
     }
@@ -369,9 +398,10 @@ private final class RadiationTextureBank {
 
 /// GPU-composited full-screen radiation overlay.
 /// Uses a static radial vignette `CALayer` plus two `CAReplicatorLayer` grain
-/// sheets backed by pre-rendered 384×384 tiles. Per-frame updates only swap
-/// layer `contents`, offset, and flip transforms inside a disabled-action
-/// `CATransaction`, eliminating full-screen CoreGraphics redraws completely.
+/// sheets backed by pre-rendered 384×384 texture atlases. `contents` is set
+/// once on setup; per-frame updates only adjust `contentsRect`, offset, and
+/// flip transforms inside a disabled-action `CATransaction`, eliminating both
+/// CoreGraphics redraws and per-frame CoreAnimation image uploads/conversions.
 private final class RadiationOverlayView: NSView {
     var intensity: Double = 0.0 {
         didSet {
@@ -428,7 +458,7 @@ private final class RadiationOverlayView: NSView {
             horizontal: baseHorizontalReplicator,
             tileLayer: baseTileLayer,
             tileSize: tile,
-            initialContents: bank.baseTiles.first
+            initialContents: bank.baseAtlas
         )
         rootLayer.addSublayer(baseVerticalReplicator)
 
@@ -438,7 +468,7 @@ private final class RadiationOverlayView: NSView {
             horizontal: denseHorizontalReplicator,
             tileLayer: denseTileLayer,
             tileSize: tile,
-            initialContents: bank.denseTiles.first
+            initialContents: bank.denseAtlas
         )
         rootLayer.addSublayer(denseVerticalReplicator)
 
@@ -465,6 +495,7 @@ private final class RadiationOverlayView: NSView {
         tileLayer.bounds = CGRect(x: 0, y: 0, width: tileSize, height: tileSize)
         tileLayer.position = CGPoint(x: tileSize * 0.5, y: tileSize * 0.5)
         tileLayer.contents = initialContents
+        tileLayer.contentsRect = RadiationTextureBank.contentsRect(forFrame: 0)
         tileLayer.magnificationFilter = .nearest
         tileLayer.minificationFilter = .nearest
 
@@ -513,9 +544,9 @@ private final class RadiationOverlayView: NSView {
         let bank = RadiationTextureBank.shared
         let tile = RadiationTextureBank.tileSize
 
-        if !bank.baseTiles.isEmpty {
-            baseFrameIndex = (baseFrameIndex + 1 + Int(nextBits() & 1)) % bank.baseTiles.count
-            baseTileLayer.contents = bank.baseTiles[baseFrameIndex]
+        if bank.baseAtlas != nil {
+            baseFrameIndex = (baseFrameIndex + 1 + Int(nextBits() & 1)) % RadiationTextureBank.frameCount
+            baseTileLayer.contentsRect = RadiationTextureBank.contentsRect(forFrame: baseFrameIndex)
             let flipX: CGFloat = (nextBits() & 1) == 0 ? 1.0 : -1.0
             let flipY: CGFloat = (nextBits() & 1) == 0 ? 1.0 : -1.0
             baseTileLayer.transform = CATransform3DMakeScale(flipX, flipY, 1.0)
@@ -525,9 +556,9 @@ private final class RadiationOverlayView: NSView {
             )
         }
 
-        if denseVerticalReplicator.opacity > 0.01, !bank.denseTiles.isEmpty {
-            denseFrameIndex = (denseFrameIndex + 1 + Int(nextBits() & 1)) % bank.denseTiles.count
-            denseTileLayer.contents = bank.denseTiles[denseFrameIndex]
+        if denseVerticalReplicator.opacity > 0.01, bank.denseAtlas != nil {
+            denseFrameIndex = (denseFrameIndex + 1 + Int(nextBits() & 1)) % RadiationTextureBank.frameCount
+            denseTileLayer.contentsRect = RadiationTextureBank.contentsRect(forFrame: denseFrameIndex)
             let flipX: CGFloat = (nextBits() & 1) == 0 ? 1.0 : -1.0
             let flipY: CGFloat = (nextBits() & 1) == 0 ? 1.0 : -1.0
             denseTileLayer.transform = CATransform3DMakeScale(flipX, flipY, 1.0)
