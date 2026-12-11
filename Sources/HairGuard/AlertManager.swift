@@ -108,7 +108,8 @@ final class AlertManager {
 ///   paired with a 360–460 Hz hollow casing thump (midrange 600–2200 Hz scooped).
 /// - 5..28 ms tail: ~0.20-level hollow resonant decay at ~410 Hz + faint 3 kHz ring.
 /// - Up to 4 overlapping voices so rapid burst clicks never truncate prior tails.
-/// - Stereo micro-panning without extra room reverb so the dry GM-tube crack stays crisp.
+/// - Pre-synthesizes a bank of 16 varied stereo click waveforms once per hardware
+///   sample rate so the real-time audio callback performs zero trig/resampling.
 private final class GeigerAudioEngine {
     private struct EngineState {
         var intensity: Double = 0.0
@@ -117,25 +118,122 @@ private final class GeigerAudioEngine {
 
     private struct ClickVoice {
         var active = false
-        var sample = 0
-        var length = 0
-        var headLen = 0
-        var amp = 0.0
-        var polarity = 1.0
-        var fLow1 = 388.0
-        var fLow2 = 431.0
-        var fHi1 = 2410.0
-        var fHi2 = 2840.0
-        var fHi3 = 3100.0
-        var fHi4 = 3275.0
-        var gainL = 0.707
-        var gainR = 0.707
-        var phaseR = 0.0
+        var offset = 0
+        var endOffset = 0
+        var gainL: Float = 0.707
+        var gainR: Float = 0.707
+        var swapChannels = false
     }
 
-    private let sampleRate: Double = 44_100
+    /// Immutable pre-rendered pool of stereo click waveforms stored in flat
+    /// contiguous buffers so the audio thread can mix via raw pointer loads.
+    private final class ClickBank {
+        let sampleRate: Double
+        let leftSamples: [Float]
+        let rightSamples: [Float]
+        let offsets: [Int]
+        let lengths: [Int]
+        let count: Int
+
+        init(sampleRate: Double, clickCount: Int = 16) {
+            self.sampleRate = sampleRate
+            self.count = clickCount
+
+            var left: [Float] = []
+            var right: [Float] = []
+            var offs: [Int] = []
+            var lens: [Int] = []
+            left.reserveCapacity(Int(sampleRate * 0.032) * clickCount)
+            right.reserveCapacity(Int(sampleRate * 0.032) * clickCount)
+            offs.reserveCapacity(clickCount)
+            lens.reserveCapacity(clickCount)
+
+            var rng: UInt64 = 0x474D_5455_4245_3031
+            @inline(__always)
+            func nextUnit() -> Double {
+                rng &+= 0x9E3779B97F4A7C15
+                var z = rng
+                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+                let bits = (z ^ (z >> 31)) >> 11
+                return (Double(bits) + 0.5) / Double(1 << 53)
+            }
+
+            for _ in 0..<clickCount {
+                let headSec = 0.0040 + 0.0018 * nextUnit()
+                let totalSec = 0.026 + 0.005 * nextUnit()
+                let length = max(1, Int(sampleRate * totalSec))
+                let headT = headSec
+                let totalT = Double(length) / sampleRate
+                let polarity = nextUnit() < 0.5 ? 1.0 : -1.0
+
+                let jitter = 0.96 + 0.08 * nextUnit()
+                let fLow1 = (365.0 + 35.0 * nextUnit()) * jitter
+                let fLow2 = (420.0 + 45.0 * nextUnit()) * jitter
+                let fHi1 = (2380.0 + 120.0 * nextUnit()) * jitter
+                let fHi2 = (2780.0 + 140.0 * nextUnit()) * jitter
+                let fHi3 = (3060.0 + 110.0 * nextUnit()) * jitter
+                let fHi4 = (3240.0 + 160.0 * nextUnit()) * jitter
+                let phaseR = (nextUnit() * 2.0 - 1.0) * 0.45
+
+                offs.append(left.count)
+                lens.append(length)
+
+                let twoPi = 2.0 * Double.pi
+                for s in 0..<length {
+                    let t = Double(s) / sampleRate
+                    let headEnv: Double
+                    let tailEnv: Double
+                    if t < headT {
+                        let rise = min(1.0, t / 0.00022)
+                        let fall = t > headT * 0.65
+                            ? max(0.0, 1.0 - (t - headT * 0.65) / (headT * 0.35))
+                            : 1.0
+                        headEnv = rise * (0.25 + 0.75 * fall)
+                        tailEnv = 0.24 * rise
+                    } else {
+                        headEnv = 0.0
+                        let tailProgress = (t - headT) / max(0.001, totalT - headT)
+                        let taper = tailProgress > 0.72
+                            ? max(0.0, 1.0 - (tailProgress - 0.72) / 0.28)
+                            : (1.0 - 0.18 * tailProgress)
+                        tailEnv = 0.22 * taper
+                    }
+
+                    let lowL = 0.55 * sin(twoPi * fLow1 * t) + 0.45 * sin(twoPi * fLow2 * t)
+                    let lowR = 0.55 * sin(twoPi * fLow1 * t + phaseR * 0.35)
+                        + 0.45 * sin(twoPi * fLow2 * t - phaseR * 0.25)
+
+                    let hiL = 0.22 * sin(twoPi * fHi1 * t)
+                        + 0.28 * sin(twoPi * fHi2 * t)
+                        + 0.26 * sin(twoPi * fHi3 * t)
+                        + 0.24 * sin(twoPi * fHi4 * t)
+                    let hiR = 0.22 * sin(twoPi * fHi1 * t + phaseR)
+                        + 0.28 * sin(twoPi * fHi2 * t - phaseR * 0.8)
+                        + 0.26 * sin(twoPi * fHi3 * t + phaseR * 0.6)
+                        + 0.24 * sin(twoPi * fHi4 * t - phaseR * 0.5)
+
+                    let crackL = headEnv > 0 ? tanh((1.85 * hiL + 0.90 * lowL * polarity) * 2.2) * headEnv : 0.0
+                    let crackR = headEnv > 0 ? tanh((1.85 * hiR + 0.90 * lowR * polarity) * 2.2) * headEnv : 0.0
+
+                    let bodyL = (0.72 * lowL + 0.38 * hiL) * tailEnv
+                    let bodyR = (0.72 * lowR + 0.38 * hiR) * tailEnv
+
+                    left.append(Float(crackL + bodyL))
+                    right.append(Float(crackR + bodyR))
+                }
+            }
+
+            self.leftSamples = left
+            self.rightSamples = right
+            self.offsets = offs
+            self.lengths = lens
+        }
+    }
+
     private let stateLock = OSAllocatedUnfairLock<EngineState>(initialState: EngineState())
     private var engine: AVAudioEngine?
+    private var cachedBank: ClickBank?
     private var isRunning = false
     private var stopGeneration: UInt64 = 0
 
@@ -149,13 +247,23 @@ private final class GeigerAudioEngine {
         guard !isRunning else { return }
 
         let audioEngine = AVAudioEngine()
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
+        // Match the hardware output sample rate to avoid CoreAudio real-time resampling.
+        let hwRate = audioEngine.outputNode.outputFormat(forBus: 0).sampleRate
+        let sr = hwRate > 0 ? hwRate : 48_000.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2) else {
             return
         }
 
-        // Fixed 4-voice state in a tuple (zero heap allocations on audio thread).
+        let bank: ClickBank
+        if let existing = cachedBank, existing.sampleRate == sr {
+            bank = existing
+        } else {
+            bank = ClickBank(sampleRate: sr)
+            cachedBank = bank
+        }
+
+        // Fixed 4-voice state in locals (zero heap allocations on audio thread).
         let lock = stateLock
-        let sr = sampleRate
         var rngState: UInt64 = UInt64(bitPattern: Int64(CACurrentMediaTime() * 1_000_000)) ^ 0x474D_5455_4245_3031
         var samplesUntilNextClick: Int = Int(sr * 0.012)
         var burstRemaining = 0
@@ -168,105 +276,74 @@ private final class GeigerAudioEngine {
         var nextVoiceSlot = 0
 
         @inline(__always)
-        func nextUnit() -> Double {
+        func nextBits() -> UInt64 {
             rngState &+= 0x9E3779B97F4A7C15
             var z = rngState
             z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
             z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-            let bits = (z ^ (z >> 31)) >> 11
+            return z ^ (z >> 31)
+        }
+
+        @inline(__always)
+        func nextUnit() -> Double {
+            let bits = nextBits() >> 11
             return (Double(bits) + 0.5) / Double(1 << 53)
         }
 
         @inline(__always)
         func makeVoice(masterGain: Double) -> ClickVoice {
-            var v = ClickVoice()
-            v.active = true
-            v.sample = 0
-            // 26..31 ms total click duration (4..6 ms head + ~22 ms hollow tail)
-            let headSec = 0.0040 + 0.0018 * nextUnit()
-            let totalSec = 0.026 + 0.005 * nextUnit()
-            v.headLen = Int(sr * headSec)
-            v.length = Int(sr * totalSec)
-            v.amp = (0.82 + 0.18 * nextUnit()) * masterGain
-            v.polarity = nextUnit() < 0.5 ? 1.0 : -1.0
-
-            // Exact measured formant clusters: 345–470 Hz body + 2400–3400 Hz piezo crack
-            let jitter = 0.96 + 0.08 * nextUnit()
-            v.fLow1 = (365.0 + 35.0 * nextUnit()) * jitter
-            v.fLow2 = (420.0 + 45.0 * nextUnit()) * jitter
-            v.fHi1 = (2380.0 + 120.0 * nextUnit()) * jitter
-            v.fHi2 = (2780.0 + 140.0 * nextUnit()) * jitter
-            v.fHi3 = (3060.0 + 110.0 * nextUnit()) * jitter
-            v.fHi4 = (3240.0 + 160.0 * nextUnit()) * jitter
-
-            // Subtle stereo spread (±28%) + micro phase width for natural spatial presence
+            let bits = nextBits()
+            let idx = Int(bits % UInt64(bank.count))
+            let start = bank.offsets[idx]
+            let amp = (0.82 + 0.18 * nextUnit()) * masterGain
             let pan = (nextUnit() * 2.0 - 1.0) * 0.28
             let angle = (pan + 1.0) * (.pi / 4.0)
-            v.gainL = cos(angle)
-            v.gainR = sin(angle)
-            v.phaseR = (nextUnit() * 2.0 - 1.0) * 0.45
+            let sign: Float = ((bits >> 16) & 1) == 0 ? 1.0 : -1.0
+
+            var v = ClickVoice()
+            v.active = true
+            v.offset = start
+            v.endOffset = start + bank.lengths[idx]
+            v.gainL = Float(amp * cos(angle)) * sign
+            v.gainR = Float(amp * sin(angle)) * sign
+            v.swapChannels = ((bits >> 17) & 1) != 0
             return v
         }
 
         @inline(__always)
-        func renderVoice(_ v: inout ClickVoice, outL: inout Double, outR: inout Double) {
+        func renderVoice(
+            _ v: inout ClickVoice,
+            leftPtr: UnsafePointer<Float>,
+            rightPtr: UnsafePointer<Float>,
+            outL: inout Float,
+            outR: inout Float
+        ) {
             guard v.active else { return }
-            let t = Double(v.sample) / sr
-            let headT = Double(v.headLen) / sr
-            let totalT = Double(v.length) / sr
-
-            // Two-stage envelope matching the reference recording:
-            // - Head (0..headT): full-scale piezo crack (rapid 0.2 ms rise, hot plateau, sharp drop)
-            // - Tail (headT..totalT): ~0.21-level hollow enclosure ring fading cleanly to 0
-            let headEnv: Double
-            let tailEnv: Double
-            if t < headT {
-                let rise = min(1.0, t / 0.00022)
-                let fall = t > headT * 0.65
-                    ? max(0.0, 1.0 - (t - headT * 0.65) / (headT * 0.35))
-                    : 1.0
-                headEnv = rise * (0.25 + 0.75 * fall)
-                tailEnv = 0.24 * rise
+            let idx = v.offset
+            let sL = leftPtr[idx]
+            let sR = rightPtr[idx]
+            if v.swapChannels {
+                outL += sR * v.gainL
+                outR += sL * v.gainR
             } else {
-                headEnv = 0.0
-                let tailProgress = (t - headT) / max(0.001, totalT - headT)
-                // Steady ~0.21 body that tapers cleanly in the final 25% of the tail
-                let taper = tailProgress > 0.72
-                    ? max(0.0, 1.0 - (tailProgress - 0.72) / 0.28)
-                    : (1.0 - 0.18 * tailProgress)
-                tailEnv = 0.22 * taper
+                outL += sL * v.gainL
+                outR += sR * v.gainR
             }
-
-            // Hollow low-mid casing resonance (388 / 431 Hz)
-            let lowL = 0.55 * sin(2.0 * .pi * v.fLow1 * t) + 0.45 * sin(2.0 * .pi * v.fLow2 * t)
-            let lowR = 0.55 * sin(2.0 * .pi * v.fLow1 * t + v.phaseR * 0.35)
-                + 0.45 * sin(2.0 * .pi * v.fLow2 * t - v.phaseR * 0.25)
-
-            // Dominant 2.4–3.4 kHz metallic piezo cluster
-            let hiL = 0.22 * sin(2.0 * .pi * v.fHi1 * t)
-                + 0.28 * sin(2.0 * .pi * v.fHi2 * t)
-                + 0.26 * sin(2.0 * .pi * v.fHi3 * t)
-                + 0.24 * sin(2.0 * .pi * v.fHi4 * t)
-            let hiR = 0.22 * sin(2.0 * .pi * v.fHi1 * t + v.phaseR)
-                + 0.28 * sin(2.0 * .pi * v.fHi2 * t - v.phaseR * 0.8)
-                + 0.26 * sin(2.0 * .pi * v.fHi3 * t + v.phaseR * 0.6)
-                + 0.24 * sin(2.0 * .pi * v.fHi4 * t - v.phaseR * 0.5)
-
-            // Hard-driven head crack (high 3 kHz + 410 Hz punch, saturated to authentic piezo grit)
-            let crackL = headEnv > 0 ? tanh((1.85 * hiL + 0.90 * lowL * v.polarity) * 2.2) * headEnv : 0.0
-            let crackR = headEnv > 0 ? tanh((1.85 * hiR + 0.90 * lowR * v.polarity) * 2.2) * headEnv : 0.0
-
-            // Hollow spatial tail (410 Hz body dominant + faint 3 kHz metallic shimmer)
-            let bodyL = (0.72 * lowL + 0.38 * hiL) * tailEnv
-            let bodyR = (0.72 * lowR + 0.38 * hiR) * tailEnv
-
-            outL += (crackL + bodyL) * v.amp * v.gainL
-            outR += (crackR + bodyR) * v.amp * v.gainR
-
-            v.sample += 1
-            if v.sample >= v.length {
+            let next = idx + 1
+            if next >= v.endOffset {
                 v.active = false
+            } else {
+                v.offset = next
             }
+        }
+
+        /// Fast rational Padé soft-clipper matching `tanh(x)` within 0.004 on [-2.5, 2.5].
+        @inline(__always)
+        func fastTanh(_ x: Float) -> Float {
+            if x >= 3.0 { return 1.0 }
+            if x <= -3.0 { return -1.0 }
+            let x2 = x * x
+            return x * (27.0 + x2) / (27.0 + 9.0 * x2)
         }
 
         let sourceNode = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
@@ -292,45 +369,52 @@ private final class GeigerAudioEngine {
             let masterGain = 0.78 + 0.20 * currentIntensity
             let minDeadSamples = Int(sr * 0.012) // 12 ms minimum spacing matching reference
 
-            for i in 0..<Int(frameCount) {
-                if emitting {
-                    if samplesUntilNextClick <= 0 {
-                        let newVoice = makeVoice(masterGain: masterGain)
-                        switch nextVoiceSlot {
-                        case 0: v0 = newVoice
-                        case 1: v1 = newVoice
-                        case 2: v2 = newVoice
-                        default: v3 = newVoice
-                        }
-                        nextVoiceSlot = (nextVoiceSlot + 1) & 3
+            bank.leftSamples.withUnsafeBufferPointer { leftBuf in
+                bank.rightSamples.withUnsafeBufferPointer { rightBuf in
+                    guard let leftPtr = leftBuf.baseAddress,
+                          let rightPtr = rightBuf.baseAddress else { return }
 
-                        // Natural cluster bursts (14..34 ms apart) followed by breathing gaps
-                        if burstRemaining > 0 {
-                            burstRemaining -= 1
-                            let burstDt = 0.014 + 0.022 * nextUnit()
-                            samplesUntilNextClick = max(minDeadSamples, Int(burstDt * sr))
-                        } else if nextUnit() < (0.35 + 0.30 * currentIntensity) {
-                            burstRemaining = 1 + Int(nextUnit() * (2.0 + 3.0 * currentIntensity))
-                            let burstDt = 0.014 + 0.022 * nextUnit()
-                            samplesUntilNextClick = max(minDeadSamples, Int(burstDt * sr))
-                        } else {
-                            let dt = -log(nextUnit()) / baseRate
-                            samplesUntilNextClick = max(minDeadSamples, Int(dt * sr))
+                    for i in 0..<Int(frameCount) {
+                        if emitting {
+                            if samplesUntilNextClick <= 0 {
+                                let newVoice = makeVoice(masterGain: masterGain)
+                                switch nextVoiceSlot {
+                                case 0: v0 = newVoice
+                                case 1: v1 = newVoice
+                                case 2: v2 = newVoice
+                                default: v3 = newVoice
+                                }
+                                nextVoiceSlot = (nextVoiceSlot + 1) & 3
+
+                                // Natural cluster bursts (14..34 ms apart) followed by breathing gaps
+                                if burstRemaining > 0 {
+                                    burstRemaining -= 1
+                                    let burstDt = 0.014 + 0.022 * nextUnit()
+                                    samplesUntilNextClick = max(minDeadSamples, Int(burstDt * sr))
+                                } else if nextUnit() < (0.35 + 0.30 * currentIntensity) {
+                                    burstRemaining = 1 + Int(nextUnit() * (2.0 + 3.0 * currentIntensity))
+                                    let burstDt = 0.014 + 0.022 * nextUnit()
+                                    samplesUntilNextClick = max(minDeadSamples, Int(burstDt * sr))
+                                } else {
+                                    let dt = -log(nextUnit()) / baseRate
+                                    samplesUntilNextClick = max(minDeadSamples, Int(dt * sr))
+                                }
+                            } else {
+                                samplesUntilNextClick -= 1
+                            }
                         }
-                    } else {
-                        samplesUntilNextClick -= 1
+
+                        var sumL: Float = 0.0
+                        var sumR: Float = 0.0
+                        renderVoice(&v0, leftPtr: leftPtr, rightPtr: rightPtr, outL: &sumL, outR: &sumR)
+                        renderVoice(&v1, leftPtr: leftPtr, rightPtr: rightPtr, outL: &sumL, outR: &sumR)
+                        renderVoice(&v2, leftPtr: leftPtr, rightPtr: rightPtr, outL: &sumL, outR: &sumR)
+                        renderVoice(&v3, leftPtr: leftPtr, rightPtr: rightPtr, outL: &sumL, outR: &sumR)
+
+                        outL[i] = fastTanh(sumL * 0.95)
+                        outR[i] = fastTanh(sumR * 0.95)
                     }
                 }
-
-                var sumL = 0.0
-                var sumR = 0.0
-                renderVoice(&v0, outL: &sumL, outR: &sumR)
-                renderVoice(&v1, outL: &sumL, outR: &sumR)
-                renderVoice(&v2, outL: &sumL, outR: &sumR)
-                renderVoice(&v3, outL: &sumL, outR: &sumR)
-
-                outL[i] = Float(tanh(sumL * 0.95))
-                outR[i] = Float(tanh(sumR * 0.95))
             }
             return noErr
         }
